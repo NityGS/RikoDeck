@@ -1,4 +1,5 @@
 build*/
+rust/target/
 *.user
 .cache/
 compile_commands.json

@@ -5,7 +5,9 @@
 #include <QDir>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QLockFile>
 #include <QStandardPaths>
+#include <QThread>
 
 #include <unistd.h>
 
@@ -17,6 +19,22 @@ enum class ProbeResult {
     BusyTimeout,
 };
 
+QByteArray buildActivatePayload()
+{
+    const QByteArray token = qgetenv("XDG_ACTIVATION_TOKEN").trimmed();
+    bool validToken = !token.isEmpty() && token.size() <= 512;
+    for (const char ch : token) {
+        if (ch < 0x21 || ch > 0x7e) {
+            validToken = false;
+            break;
+        }
+    }
+    if (validToken) {
+        return QByteArrayLiteral("ACTIVATE ") + token + '\n';
+    }
+    return QByteArrayLiteral("ACTIVATE\n");
+}
+
 ProbeResult notifyExistingInstance(const QString &serverName)
 {
     QLocalSocket socket;
@@ -26,7 +44,7 @@ ProbeResult notifyExistingInstance(const QString &serverName)
             ? ProbeResult::BusyTimeout
             : ProbeResult::StaleOrMissing;
     }
-    socket.write("ACTIVATE\n");
+    socket.write(buildActivatePayload());
     socket.flush();
     socket.waitForBytesWritten(250);
     socket.disconnectFromServer();
@@ -37,6 +55,7 @@ ProbeResult notifyExistingInstance(const QString &serverName)
 SingleInstanceGuard::SingleInstanceGuard(const QString &serverName, QObject *parent)
     : QObject(parent)
     , m_serverName(serverName.trimmed().isEmpty() ? defaultServerName() : serverName.trimmed())
+    , m_lockFilePath(QDir(QDir::tempPath()).filePath(m_serverName + QStringLiteral(".lock")))
 {
 }
 
@@ -62,12 +81,42 @@ QString SingleInstanceGuard::defaultServerName()
 
 bool SingleInstanceGuard::tryAcquire()
 {
-    if (m_server && m_server->isListening()) {
+    if (isPrimary()) {
         return true;
     }
 
+    m_existingPid = 0;
+
+    if (!m_lockFile) {
+        m_lockFile = std::make_unique<QLockFile>(m_lockFilePath);
+        // 0 disables time-based staleness so long-running sessions stay locked,
+        // while Qt still verifies PID liveness on Linux and auto-cleans locks
+        // left behind by crashed processes.
+        m_lockFile->setStaleLockTime(0);
+    }
+
+    if (!m_lockFile->tryLock(0)) {
+        qint64 pid = 0;
+        if (m_lockFile->getLockInfo(&pid, nullptr, nullptr) && pid > 0) {
+            m_existingPid = pid;
+        }
+        // Retry briefly in case the winning process just acquired the lock
+        // milliseconds ago and is about to start listening on QLocalServer.
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            const ProbeResult probe = notifyExistingInstance(m_serverName);
+            if (probe == ProbeResult::NotifiedExisting || probe == ProbeResult::BusyTimeout) {
+                return false;
+            }
+            QThread::msleep(50);
+        }
+        return false;
+    }
+
+    // Lock acquired atomically: check once for a live listener without lock
+    // (e.g. an older binary still running during an in-place upgrade).
     const ProbeResult probe = notifyExistingInstance(m_serverName);
     if (probe == ProbeResult::NotifiedExisting || probe == ProbeResult::BusyTimeout) {
+        m_lockFile->unlock();
         return false;
     }
 
@@ -83,11 +132,14 @@ bool SingleInstanceGuard::tryAcquire()
         return true;
     }
 
-    // Another instance may have won the race between probe and listen.
-    if (notifyExistingInstance(m_serverName) == ProbeResult::NotifiedExisting) {
-        return false;
-    }
+    m_lockFile->unlock();
+    notifyExistingInstance(m_serverName);
     return false;
+}
+
+bool SingleInstanceGuard::notifyRunningInstance() const
+{
+    return notifyExistingInstance(m_serverName) == ProbeResult::NotifiedExisting;
 }
 
 void SingleInstanceGuard::release()
@@ -96,11 +148,14 @@ void SingleInstanceGuard::release()
         m_server->close();
         QLocalServer::removeServer(m_serverName);
     }
+    if (m_lockFile && m_lockFile->isLocked()) {
+        m_lockFile->unlock();
+    }
 }
 
 bool SingleInstanceGuard::isPrimary() const
 {
-    return m_server && m_server->isListening();
+    return m_server && m_server->isListening() && m_lockFile && m_lockFile->isLocked();
 }
 
 QString SingleInstanceGuard::serverName() const
@@ -119,12 +174,17 @@ void SingleInstanceGuard::handleIncomingConnection()
         if (client->bytesAvailable() == 0 && client->state() == QLocalSocket::ConnectedState) {
             client->waitForReadyRead(100);
         }
-        client->readAll();
+        const QByteArray payload = client->readAll().trimmed();
         if (client->state() == QLocalSocket::UnconnectedState) {
             client->deleteLater();
         } else {
             client->disconnectFromServer();
         }
-        emit activationRequested();
+
+        QString token;
+        if (payload.startsWith("ACTIVATE ")) {
+            token = QString::fromLatin1(payload.mid(9).trimmed());
+        }
+        emit activationRequested(token);
     }
 }

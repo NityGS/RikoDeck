@@ -1,5 +1,6 @@
 #include "kderefreshengine.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -244,10 +245,14 @@ KdeRefreshEngine::RefreshResult KdeRefreshEngine::refreshKdeDesktop(const QStrin
 
     if (result.kdedRelaunched || result.plasmaRelaunched) {
         result.logLines.append(
-            QStringLiteral("  Built-in KDE refresh completed: icon caches cleared, ksycoca6 rebuilt, kded6 & plasmashell reloaded."));
+            QCoreApplication::translate(
+                "KdeRefreshEngine",
+                "  Built-in KDE refresh completed: icon caches cleared, ksycoca6 rebuilt, kded6 & plasmashell reloaded."));
     } else {
         result.logLines.append(
-            QStringLiteral("  Built-in KDE refresh completed: icon caches cleared and ksycoca6 rebuilt."));
+            QCoreApplication::translate(
+                "KdeRefreshEngine",
+                "  Built-in KDE refresh completed: icon caches cleared and ksycoca6 rebuilt."));
     }
     return result;
 }

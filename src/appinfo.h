@@ -10,7 +10,20 @@ enum class AppOrigin {
     Native,
     Local,
     Flatpak,
-    AppImage
+    AppImage,
+    Hosted
+};
+
+enum class HostedAppKind {
+    None,
+    Steam,
+    Lutris,
+    Heroic,
+    Bottles,
+    PrismLauncher,
+    Wine,
+    WebApp,
+    LauncherShortcut
 };
 
 enum class EntryCategory {
@@ -76,6 +89,11 @@ struct DesktopAppInfo {
     QString appImagePath;        // Full executable AppImage path (e.g., "/nexoidappimg/obsidian/obsidian.AppImage")
     QString appImageVersion;     // Detected AppImage version (if available)
     bool appImageIsolateData = true; // True when XDG config/data/cache/state live under appImageRootDir
+    HostedAppKind hostedKind = HostedAppKind::None;
+    QString hostedPlatform;      // Launcher/runtime host display label (e.g., "Steam", "Lutris", "Web App")
+    QString hostedAppId;         // Per-app identifier inside the host (e.g., Steam AppID "945360", PWA ID, bottle name)
+    QString hostedInstallDir;    // Per-app install directory inside the host (e.g., steamapps/common/Among Us)
+    QString hostedWinePrefix;    // Custom non-default WINEPREFIX if detected on a Wine launcher
     QString startupWMClass;   // StartupWMClass= value if present
     QStringList categories;   // Categories= tokens
     AppOrigin origin = AppOrigin::Native;
@@ -128,10 +146,20 @@ inline QString originLabel(AppOrigin origin)
         return QStringLiteral("AppImage");
     case AppOrigin::Local:
         return QStringLiteral("Local");
+    case AppOrigin::Hosted:
+        return QCoreApplication::translate("AppInfo", "Hosted");
     case AppOrigin::Native:
         return QStringLiteral("XBPS");
     }
     return QStringLiteral("XBPS");
+}
+
+inline QString appOriginBadge(const DesktopAppInfo &app)
+{
+    if (app.origin == AppOrigin::Hosted && !app.hostedPlatform.isEmpty()) {
+        return app.hostedPlatform;
+    }
+    return originLabel(app.origin);
 }
 
 inline QString categoryLabel(EntryCategory category)

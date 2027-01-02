@@ -36,7 +36,7 @@ jobs:
             VER="${GITHUB_REF#refs/tags/v}"
           else
             VER="$(sed -n 's/^project(Nexoid VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
-            VER="${VER:-1.1.0}"
+            VER="${VER:-1.2.0}"
           fi
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "Resolved version: $VER"
@@ -58,6 +58,7 @@ jobs:
                 kf6-kwidgetsaddons-devel kf6-kcoreaddons-devel \
                 kf6-kcolorscheme-devel kf6-knotifications-devel \
                 kf6-kconfig-devel libzstd-devel \
+                rust cargo corrosion pkg-config \
                 breeze breeze-icons desktop-file-utils curl file bash
 
               ./packaging/build-appimage.sh
@@ -107,7 +108,8 @@ jobs:
                 qt6-base-devel qt6-tools-devel \
                 kf6-kwidgetsaddons-devel kf6-kcoreaddons-devel \
                 kf6-kcolorscheme-devel kf6-knotifications-devel \
-                kf6-kconfig-devel libzstd-devel desktop-file-utils
+                kf6-kconfig-devel libzstd-devel \
+                rust cargo corrosion pkg-config desktop-file-utils
 
               cmake -S /work -B /tmp/build-musl -G Ninja -DCMAKE_BUILD_TYPE=Release
               cmake --build /tmp/build-musl --parallel

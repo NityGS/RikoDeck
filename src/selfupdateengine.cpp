@@ -63,7 +63,7 @@ bool downloadBytesSync(const QString &urlStr,
     const QUrl url(urlStr);
     if (!url.isValid() || url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) != 0) {
         if (errorOut) {
-            *errorOut = QStringLiteral("Refusing non-HTTPS update URL: %1").arg(urlStr);
+            *errorOut = QCoreApplication::translate("SelfUpdateEngine", "Refusing non-HTTPS update URL: %1").arg(urlStr);
         }
         return false;
     }
@@ -120,14 +120,14 @@ bool downloadBytesSync(const QString &urlStr,
 
     if (oversized) {
         if (errorOut) {
-            *errorOut = QStringLiteral("Remote response exceeded safety size limit.");
+            *errorOut = QCoreApplication::translate("SelfUpdateEngine", "Remote response exceeded safety size limit.");
         }
         return false;
     }
 
     if (timedOut) {
         if (errorOut) {
-            *errorOut = QStringLiteral("Network request timed out.");
+            *errorOut = QCoreApplication::translate("SelfUpdateEngine", "Network request timed out.");
         }
         return false;
     }
@@ -156,7 +156,7 @@ bool downloadFileSync(const QString &urlStr,
     const QUrl url(urlStr);
     if (!url.isValid() || url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) != 0) {
         if (errorOut) {
-            *errorOut = QStringLiteral("Refusing non-HTTPS download URL: %1").arg(urlStr);
+            *errorOut = QCoreApplication::translate("SelfUpdateEngine", "Refusing non-HTTPS download URL: %1").arg(urlStr);
         }
         return false;
     }
@@ -164,7 +164,7 @@ bool downloadFileSync(const QString &urlStr,
     QFile outFile(destPath);
     if (!outFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         if (errorOut) {
-            *errorOut = QStringLiteral("Could not open temporary file for writing: %1").arg(destPath);
+            *errorOut = QCoreApplication::translate("SelfUpdateEngine", "Could not open temporary file for writing: %1").arg(destPath);
         }
         return false;
     }
@@ -235,14 +235,14 @@ bool downloadFileSync(const QString &urlStr,
     if (writeFailed) {
         QFile::remove(destPath);
         if (errorOut) {
-            *errorOut = QStringLiteral("Disk write error while downloading update.");
+            *errorOut = QCoreApplication::translate("SelfUpdateEngine", "Disk write error while downloading update.");
         }
         return false;
     }
     if (timedOut) {
         QFile::remove(destPath);
         if (errorOut) {
-            *errorOut = QStringLiteral("Download timed out.");
+            *errorOut = QCoreApplication::translate("SelfUpdateEngine", "Download timed out.");
         }
         return false;
     }
@@ -276,7 +276,7 @@ bool runCommandCapture(const QString &program,
     proc.start(program, args);
     if (!proc.waitForStarted(5000)) {
         if (errorOut) {
-            *errorOut = QStringLiteral("Failed to start %1.").arg(program);
+            *errorOut = QCoreApplication::translate("SelfUpdateEngine", "Failed to start %1.").arg(program);
         }
         return false;
     }
@@ -284,7 +284,7 @@ bool runCommandCapture(const QString &program,
         proc.kill();
         proc.waitForFinished(1000);
         if (errorOut) {
-            *errorOut = QStringLiteral("Command timed out: %1").arg(program);
+            *errorOut = QCoreApplication::translate("SelfUpdateEngine", "Command timed out: %1").arg(program);
         }
         return false;
     }
@@ -295,7 +295,7 @@ bool runCommandCapture(const QString &program,
     if (proc.exitCode() != 0) {
         if (errorOut) {
             *errorOut = combined.isEmpty()
-                ? QStringLiteral("%1 exited with code %2.").arg(program).arg(proc.exitCode())
+                ? QCoreApplication::translate("SelfUpdateEngine", "%1 exited with code %2.").arg(program).arg(proc.exitCode())
                 : combined;
         }
         return false;
@@ -313,7 +313,7 @@ bool runSudoCommandCapture(const QString &program,
     const QString sudoBin = QStandardPaths::findExecutable(QStringLiteral("sudo"));
     if (sudoBin.isEmpty()) {
         if (errorOut) {
-            *errorOut = QStringLiteral("sudo executable was not found in PATH.");
+            *errorOut = QCoreApplication::translate("SelfUpdateEngine", "sudo executable was not found in PATH.");
         }
         return false;
     }
@@ -325,7 +325,7 @@ bool runSudoCommandCapture(const QString &program,
     proc.start(sudoBin, sudoArgs);
     if (!proc.waitForStarted(5000)) {
         if (errorOut) {
-            *errorOut = QStringLiteral("Failed to start sudo.");
+            *errorOut = QCoreApplication::translate("SelfUpdateEngine", "Failed to start sudo.");
         }
         return false;
     }
@@ -340,7 +340,7 @@ bool runSudoCommandCapture(const QString &program,
         proc.kill();
         proc.waitForFinished(1000);
         if (errorOut) {
-            *errorOut = QStringLiteral("Command timed out: sudo %1").arg(program);
+            *errorOut = QCoreApplication::translate("SelfUpdateEngine", "Command timed out: sudo %1").arg(program);
         }
         return false;
     }
@@ -352,7 +352,7 @@ bool runSudoCommandCapture(const QString &program,
     if (proc.exitCode() != 0) {
         if (errorOut) {
             *errorOut = combined.isEmpty()
-                ? QStringLiteral("sudo %1 exited with code %2.").arg(program).arg(proc.exitCode())
+                ? QCoreApplication::translate("SelfUpdateEngine", "sudo %1 exited with code %2.").arg(program).arg(proc.exitCode())
                 : combined;
         }
         return false;
@@ -425,14 +425,14 @@ ReleaseUpdateInfo SelfUpdateEngine::parseGitHubReleaseJson(const QByteArray &jso
     QJsonParseError parseErr;
     const QJsonDocument doc = QJsonDocument::fromJson(jsonBytes, &parseErr);
     if (parseErr.error != QJsonParseError::NoError || !doc.isObject()) {
-        info.error = QStringLiteral("Invalid GitHub release JSON: %1").arg(parseErr.errorString());
+        info.error = QCoreApplication::translate("SelfUpdateEngine", "Invalid GitHub release JSON: %1").arg(parseErr.errorString());
         return info;
     }
 
     const QJsonObject obj = doc.object();
     const QString tag = obj.value(QStringLiteral("tag_name")).toString().trimmed();
     if (tag.isEmpty()) {
-        info.error = QStringLiteral("GitHub release response did not contain tag_name.");
+        info.error = QCoreApplication::translate("SelfUpdateEngine", "GitHub release response did not contain tag_name.");
         return info;
     }
 
@@ -662,18 +662,18 @@ UpdateApplyResult SelfUpdateEngine::applyAppImageUpdate(const UpdateEnvironment 
 {
     UpdateApplyResult res;
     if (env.mode != UpdateInstallMode::AppImage || env.appImagePath.isEmpty()) {
-        res.error = QStringLiteral("Not running from an AppImage.");
+        res.error = QCoreApplication::translate("SelfUpdateEngine", "Not running from an AppImage.");
         return res;
     }
     if (info.appImageUrl.isEmpty() || info.sha256Url.isEmpty()) {
-        res.error = QStringLiteral("Release %1 does not provide both an AppImage and a .sha256 checksum.").arg(info.latestTag);
+        res.error = QCoreApplication::translate("SelfUpdateEngine", "Release %1 does not provide both an AppImage and a .sha256 checksum.").arg(info.latestTag);
         return res;
     }
 
     const QFileInfo targetFi(env.appImagePath);
     const QString targetDir = targetFi.absolutePath();
     if (!QFileInfo(targetDir).isWritable()) {
-        res.error = QStringLiteral("AppImage directory is not writable: %1").arg(targetDir);
+        res.error = QCoreApplication::translate("SelfUpdateEngine", "AppImage directory is not writable: %1").arg(targetDir);
         return res;
     }
 
@@ -682,7 +682,9 @@ UpdateApplyResult SelfUpdateEngine::applyAppImageUpdate(const UpdateEnvironment 
     if (progressCb) {
         progressCb(5, QCoreApplication::translate("SelfUpdateEngine", "Fetching SHA-256 checksum…"));
     }
-    res.logLines.append(QStringLiteral("  [1/4] Fetching checksum: %1").arg(info.sha256Url));
+    res.logLines.append(
+        QCoreApplication::translate("SelfUpdateEngine", "  [1/4] Fetching checksum: %1")
+            .arg(info.sha256Url));
 
     QByteArray shaBytes;
     QString err;
@@ -696,7 +698,9 @@ UpdateApplyResult SelfUpdateEngine::applyAppImageUpdate(const UpdateEnvironment 
         res.error = QCoreApplication::translate("SelfUpdateEngine", "Could not parse a valid SHA-256 digest from %1.").arg(info.sha256Url);
         return res;
     }
-    res.logLines.append(QStringLiteral("    Expected SHA-256: %1").arg(expectedSha));
+    res.logLines.append(
+        QCoreApplication::translate("SelfUpdateEngine", "    Expected SHA-256: %1")
+            .arg(expectedSha));
 
     static const QRegularExpression unsafeVerRe(QStringLiteral("[^A-Za-z0-9._-]"));
     QString safeVer = info.latestVersion;
@@ -708,7 +712,9 @@ UpdateApplyResult SelfUpdateEngine::applyAppImageUpdate(const UpdateEnvironment 
     if (progressCb) {
         progressCb(10, QCoreApplication::translate("SelfUpdateEngine", "Downloading %1…").arg(info.appImageName));
     }
-    res.logLines.append(QStringLiteral("  [2/4] Downloading %1…").arg(info.appImageUrl));
+    res.logLines.append(
+        QCoreApplication::translate("SelfUpdateEngine", "  [2/4] Downloading %1…")
+            .arg(info.appImageUrl));
 
     QString actualSha;
     if (!downloadFileSync(
@@ -736,7 +742,8 @@ UpdateApplyResult SelfUpdateEngine::applyAppImageUpdate(const UpdateEnvironment 
     if (progressCb) {
         progressCb(90, QCoreApplication::translate("SelfUpdateEngine", "Verifying SHA-256 integrity…"));
     }
-    res.logLines.append(QStringLiteral("  [3/4] Verifying SHA-256 checksum…"));
+    res.logLines.append(
+        QCoreApplication::translate("SelfUpdateEngine", "  [3/4] Verifying SHA-256 checksum…"));
 
     if (actualSha.isEmpty() || actualSha != expectedSha) {
         QFile::remove(tmpPath);
@@ -744,7 +751,8 @@ UpdateApplyResult SelfUpdateEngine::applyAppImageUpdate(const UpdateEnvironment 
                         .arg(expectedSha, actualSha);
         return res;
     }
-    res.logLines.append(QStringLiteral("    [OK] SHA-256 verified."));
+    res.logLines.append(
+        QCoreApplication::translate("SelfUpdateEngine", "    [OK] SHA-256 verified."));
 
     if (!QFile::setPermissions(tmpPath,
                                QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
@@ -758,7 +766,9 @@ UpdateApplyResult SelfUpdateEngine::applyAppImageUpdate(const UpdateEnvironment 
     if (progressCb) {
         progressCb(96, QCoreApplication::translate("SelfUpdateEngine", "Installing updated AppImage…"));
     }
-    res.logLines.append(QStringLiteral("  [4/4] Atomically replacing %1").arg(env.appImagePath));
+    res.logLines.append(
+        QCoreApplication::translate("SelfUpdateEngine", "  [4/4] Atomically replacing %1")
+            .arg(env.appImagePath));
 
     if (std::rename(tmpPath.toLocal8Bit().constData(), env.appImagePath.toLocal8Bit().constData()) != 0) {
         QFile::remove(tmpPath);
@@ -817,7 +827,8 @@ UpdateApplyResult SelfUpdateEngine::applySourceBuildUpdate(const UpdateEnvironme
     if (progressCb) {
         progressCb(18, QCoreApplication::translate("SelfUpdateEngine", "Fetching updates from GitHub…"));
     }
-    res.logLines.append(QStringLiteral("  [1/5] Fetching tags & commits from origin…"));
+    res.logLines.append(
+        QCoreApplication::translate("SelfUpdateEngine", "  [1/5] Fetching tags & commits from origin…"));
     if (!runCommandCapture(gitBin, {QStringLiteral("-C"), env.sourceRepoDir, QStringLiteral("fetch"), QStringLiteral("--tags"), QStringLiteral("origin")},
                            env.sourceRepoDir, &out, &err, 60000)) {
         res.error = QCoreApplication::translate("SelfUpdateEngine", "git fetch failed: %1").arg(err);
@@ -827,7 +838,8 @@ UpdateApplyResult SelfUpdateEngine::applySourceBuildUpdate(const UpdateEnvironme
     if (progressCb) {
         progressCb(30, QCoreApplication::translate("SelfUpdateEngine", "Pulling %1…").arg(info.latestTag));
     }
-    res.logLines.append(QStringLiteral("  [2/5] Pulling origin/main (fast-forward)…"));
+    res.logLines.append(
+        QCoreApplication::translate("SelfUpdateEngine", "  [2/5] Pulling origin/main (fast-forward)…"));
     if (!runCommandCapture(gitBin, {QStringLiteral("-C"), env.sourceRepoDir, QStringLiteral("pull"), QStringLiteral("--ff-only"), QStringLiteral("origin"), QStringLiteral("main")},
                            env.sourceRepoDir, &out, &err, 60000)) {
         res.error = QCoreApplication::translate("SelfUpdateEngine", "git pull --ff-only failed: %1").arg(err);
@@ -843,7 +855,9 @@ UpdateApplyResult SelfUpdateEngine::applySourceBuildUpdate(const UpdateEnvironme
         if (progressCb) {
             progressCb(40, QCoreApplication::translate("SelfUpdateEngine", "Configuring CMake (Release)…"));
         }
-        res.logLines.append(QStringLiteral("  [3/5] Configuring CMake in %1…").arg(env.buildDir));
+        res.logLines.append(
+            QCoreApplication::translate("SelfUpdateEngine", "  [3/5] Configuring CMake in %1…")
+                .arg(env.buildDir));
         QStringList cfgArgs = {QStringLiteral("-S"), env.sourceRepoDir, QStringLiteral("-B"), env.buildDir};
         if (hasNinja) {
             cfgArgs << QStringLiteral("-G") << QStringLiteral("Ninja");
@@ -858,7 +872,8 @@ UpdateApplyResult SelfUpdateEngine::applySourceBuildUpdate(const UpdateEnvironme
     if (progressCb) {
         progressCb(55, QCoreApplication::translate("SelfUpdateEngine", "Compiling Nexoid %1…").arg(info.latestTag));
     }
-    res.logLines.append(QStringLiteral("  [3/5] Compiling Nexoid…"));
+    res.logLines.append(
+        QCoreApplication::translate("SelfUpdateEngine", "  [3/5] Compiling Nexoid…"));
     if (!runCommandCapture(cmakeBin, {QStringLiteral("--build"), env.buildDir, QStringLiteral("--parallel")},
                            env.sourceRepoDir, &out, &err, 600000)) {
         res.error = QCoreApplication::translate("SelfUpdateEngine", "Build failed: %1").arg(err);
@@ -872,7 +887,8 @@ UpdateApplyResult SelfUpdateEngine::applySourceBuildUpdate(const UpdateEnvironme
     if (progressCb) {
         progressCb(78, QCoreApplication::translate("SelfUpdateEngine", "Running unit tests (CTest)…"));
     }
-    res.logLines.append(QStringLiteral("  [4/5] Running CTest verification…"));
+    res.logLines.append(
+        QCoreApplication::translate("SelfUpdateEngine", "  [4/5] Running CTest verification…"));
     if (!runCommandCapture(ctestBin, {QStringLiteral("--test-dir"), env.buildDir, QStringLiteral("--output-on-failure")},
                            env.sourceRepoDir, &out, &err, 120000)) {
         res.error = QCoreApplication::translate("SelfUpdateEngine", "Unit tests failed — installation aborted:\n%1").arg(err);
@@ -881,14 +897,17 @@ UpdateApplyResult SelfUpdateEngine::applySourceBuildUpdate(const UpdateEnvironme
         }
         return res;
     }
-    res.logLines.append(QStringLiteral("    [OK] All unit tests passed."));
+    res.logLines.append(
+        QCoreApplication::translate("SelfUpdateEngine", "    [OK] All unit tests passed."));
 
     // 5. Install to env.installPrefix
     if (progressCb) {
         progressCb(90, QCoreApplication::translate("SelfUpdateEngine", "Installing to %1…").arg(env.installPrefix));
     }
     const QStringList installArgs = {QStringLiteral("--install"), env.buildDir, QStringLiteral("--prefix"), env.installPrefix};
-    res.logLines.append(QStringLiteral("  [5/5] Installing to %1…").arg(env.installPrefix));
+    res.logLines.append(
+        QCoreApplication::translate("SelfUpdateEngine", "  [5/5] Installing to %1…")
+            .arg(env.installPrefix));
 
     const bool installed = env.requiresSudo
         ? runSudoCommandCapture(cmakeBin, installArgs, sudoPassword, &out, &err, 120000)

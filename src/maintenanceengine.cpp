@@ -7046,13 +7046,14 @@ void runParallelDiagnosticSections(RunContext &ctx, bool recordTracked)
                     RecordedSectionEvent ev;
                     ev.kind = RecordedSectionEvent::ConsoleLog;
                     ev.logLevel = MaintenanceLogLevel::Error;
-                    ev.text = QStringLiteral("Diagnostic worker error: %1").arg(QString::fromUtf8(ex.what()));
+                    ev.text = QCoreApplication::translate("MaintenanceEngine", "Diagnostic worker error: %1")
+                                  .arg(QString::fromUtf8(ex.what()));
                     out.events.append(std::move(ev));
                 } catch (...) {
                     RecordedSectionEvent ev;
                     ev.kind = RecordedSectionEvent::ConsoleLog;
                     ev.logLevel = MaintenanceLogLevel::Error;
-                    ev.text = QStringLiteral("Diagnostic worker encountered an unexpected error.");
+                    ev.text = QCoreApplication::translate("MaintenanceEngine", "Diagnostic worker encountered an unexpected error.");
                     out.events.append(std::move(ev));
                 }
 
@@ -7120,7 +7121,7 @@ MaintenanceSummary MaintenanceEngine::run(const MaintenanceOptions &options,
     if (options.verbose) flagsSummary << QStringLiteral("--verbose");
 
     ctx.log(MaintenanceLogLevel::Info,
-            QStringLiteral("Starting Maintenance (%1%2) on %3 · Kernel %4")
+            QCoreApplication::translate("MaintenanceEngine", "Starting Maintenance (%1%2) on %3 · Kernel %4")
                 .arg(modeKey(options.mode),
                      flagsSummary.isEmpty() ? QString() : (QStringLiteral(" ") + flagsSummary.join(QLatin1Char(' '))),
                      ctx.summary.detectedProfile.hostname,
@@ -7185,25 +7186,32 @@ MaintenanceSummary MaintenanceEngine::run(const MaintenanceOptions &options,
     }
 
     ctx.summary.completed = true;
+    QString displayStatus;
     if (ctx.summary.critCount > 0) {
         ctx.summary.statusKey = QStringLiteral("NEEDS ATTENTION");
+        displayStatus = QCoreApplication::translate("MaintenanceEngine", "NEEDS ATTENTION");
     } else if (ctx.summary.warnCount > 0) {
         ctx.summary.statusKey = QStringLiteral("WARNINGS FOUND");
+        displayStatus = QCoreApplication::translate("MaintenanceEngine", "WARNINGS FOUND");
     } else {
         ctx.summary.statusKey = QStringLiteral("SYSTEM HEALTHY");
+        displayStatus = QCoreApplication::translate("MaintenanceEngine", "SYSTEM HEALTHY");
     }
 
-    QString summaryLine = QStringLiteral("Summary: %1 · %2 OK · %3 WARN · %4 CRIT")
-                              .arg(ctx.summary.statusKey)
+    QString summaryLine = QCoreApplication::translate("MaintenanceEngine", "Summary: %1 · %2 OK · %3 WARN · %4 CRIT")
+                              .arg(displayStatus)
                               .arg(ctx.summary.okCount)
                               .arg(ctx.summary.warnCount)
                               .arg(ctx.summary.critCount);
     if (ctx.summary.totalExcludedCount() > 0) {
-        summaryLine += QStringLiteral(" · %1 excluded").arg(ctx.summary.totalExcludedCount());
+        summaryLine += QCoreApplication::translate("MaintenanceEngine", " · %1 excluded")
+                           .arg(ctx.summary.totalExcludedCount());
     }
     if (ctx.summary.hasFreed) {
-        summaryLine += QStringLiteral(" · %1: %2")
-                           .arg(ctx.summary.dryRunFreed ? QStringLiteral("Would free") : QStringLiteral("Space freed"),
+        summaryLine += QCoreApplication::translate("MaintenanceEngine", " · %1: %2")
+                           .arg(ctx.summary.dryRunFreed
+                                    ? QCoreApplication::translate("MaintenanceEngine", "Would free")
+                                    : QCoreApplication::translate("MaintenanceEngine", "Space freed"),
                                 formatBytes(ctx.summary.freedBytes));
     }
     ctx.log(ctx.summary.critCount > 0

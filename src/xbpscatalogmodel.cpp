@@ -245,9 +245,9 @@ void XbpsCatalogModel::retranslate()
 {
     emit headerDataChanged(Qt::Horizontal, 0, ColCount - 1);
     if (!m_packages.isEmpty()) {
-        emit dataChanged(index(0, ColStatus),
-                         index(m_packages.size() - 1, ColStatus),
-                         {Qt::DisplayRole});
+        emit dataChanged(index(0, 0),
+                         index(m_packages.size() - 1, ColCount - 1),
+                         {Qt::DisplayRole, Qt::ToolTipRole});
     }
 }
 
@@ -365,6 +365,9 @@ QVariant XbpsCatalogModel::data(const QModelIndex &index, int role) const
             if (fromNexoid) {
                 return tr("Installed (Nexoid)");
             }
+            if (e.explicitInstall) {
+                return tr("Installed · Explicit");
+            }
             return tr("Installed");
         }
         if (explicitSel) {
@@ -446,6 +449,8 @@ QVariant XbpsCatalogModel::data(const QModelIndex &index, int role) const
                 + (when.isEmpty()
                        ? tr("Installed via Nexoid.")
                        : tr("Installed via Nexoid on %1.").arg(when));
+        } else if (e.installed && e.explicitInstall) {
+            tip += QStringLiteral("\n\n") + tr("Explicitly installed package (xbps-query -m).");
         }
         return tip;
     }
@@ -571,16 +576,22 @@ void XbpsFilterProxyModel::setSearchText(const QString &text)
     const bool matchesNexoid = !trimmed.isEmpty() && QStringLiteral("nexoid").contains(trimmed, Qt::CaseInsensitive);
     const bool matchesConflict = !trimmed.isEmpty()
         && QStringLiteral("dependency conflict").contains(trimmed, Qt::CaseInsensitive);
+    const bool matchesExplicit = !trimmed.isEmpty()
+        && (QStringLiteral("explicit").contains(trimmed, Qt::CaseInsensitive)
+            || QStringLiteral("explícito").contains(trimmed, Qt::CaseInsensitive)
+            || QStringLiteral("explicito").contains(trimmed, Qt::CaseInsensitive));
 #if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
     beginFilterChange();
     m_searchText = trimmed;
     m_searchMatchesNexoid = matchesNexoid;
     m_searchMatchesConflict = matchesConflict;
+    m_searchMatchesExplicit = matchesExplicit;
     endFilterChange(QSortFilterProxyModel::Direction::Rows);
 #else
     m_searchText = trimmed;
     m_searchMatchesNexoid = matchesNexoid;
     m_searchMatchesConflict = matchesConflict;
+    m_searchMatchesExplicit = matchesExplicit;
     invalidateFilter();
 #endif
 }
@@ -714,11 +725,14 @@ bool XbpsFilterProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex &so
     if (!m_searchText.isEmpty()) {
         const bool matchNexoidTag = m_searchMatchesNexoid && e->installed && model->isInstalledByNexoid(e->name);
         const bool matchConflictTag = m_searchMatchesConflict && e->installed && !e->requiredBy.isEmpty();
+        const bool matchExplicitTag = m_searchMatchesExplicit && e->installed && e->explicitInstall
+            && !model->isInstalledByNexoid(e->name);
         if (!e->name.contains(m_searchText, Qt::CaseInsensitive)
             && !e->shortDesc.contains(m_searchText, Qt::CaseInsensitive)
             && !e->repoLabel.contains(m_searchText, Qt::CaseInsensitive)
             && !matchNexoidTag
-            && !matchConflictTag) {
+            && !matchConflictTag
+            && !matchExplicitTag) {
             return false;
         }
     }

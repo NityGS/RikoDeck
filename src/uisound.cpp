@@ -42,8 +42,11 @@ struct PreloadState {
     bool preloadStarted = false;
     bool preloadAttempted = false;
     bool muted = false;
+    std::atomic<bool> shuttingDown{false};
     std::atomic<quint64> cacheGeneration{0};
+    QPointer<QCoreApplication> quitHookApp;
     QPointer<QThread> prepThread;
+    QVector<QPointer<QProcess>> activeProcesses;
     QHash<int, QString> sampleNames;
     QHash<int, QString> playablePaths;
 };
@@ -52,6 +55,41 @@ PreloadState &preloadState()
 {
     static PreloadState state;
     return state;
+}
+
+bool isShuttingDown()
+{
+    return QCoreApplication::closingDown()
+        || preloadState().shuttingDown.load(std::memory_order_relaxed)
+        || !QCoreApplication::instance();
+}
+
+void ensureQuitHook()
+{
+    QCoreApplication *app = QCoreApplication::instance();
+    if (!app) {
+        return;
+    }
+    PreloadState &state = preloadState();
+    if (state.quitHookApp != app) {
+        state.quitHookApp = app;
+        state.shuttingDown.store(false, std::memory_order_relaxed);
+        QObject::connect(app, &QCoreApplication::aboutToQuit, app, []() {
+            shutdown();
+        });
+    }
+}
+
+void trackProcess(QProcess *process)
+{
+    if (!process) {
+        return;
+    }
+    PreloadState &state = preloadState();
+    state.activeProcesses.append(process);
+    QObject::connect(process, &QObject::destroyed, process, [process]() {
+        preloadState().activeProcesses.removeAll(process);
+    });
 }
 
 QStringList soundDataDirs(const QStringList &extraDataDirs)
@@ -227,35 +265,38 @@ struct PlayerCandidate {
 
 void runPlayerChain(const QVector<PlayerCandidate> &candidates, int index)
 {
-    if (index < 0 || index >= candidates.size()) {
+    if (index < 0 || index >= candidates.size() || isShuttingDown()) {
         return;
     }
+    ensureQuitHook();
     const PlayerCandidate &cand = candidates.at(index);
     auto *process = new QProcess(QCoreApplication::instance());
+    trackProcess(process);
     process->setStandardInputFile(QProcess::nullDevice());
     process->setStandardOutputFile(QProcess::nullDevice());
     process->setStandardErrorFile(QProcess::nullDevice());
 
     auto handled = std::make_shared<bool>(false);
-    auto advance = [process, candidates, index, handled](bool ok) {
+    auto advance = [process, candidates, index, handled](bool shouldFallback) {
         if (*handled) {
             return;
         }
         *handled = true;
         process->deleteLater();
-        if (!ok) {
+        if (shouldFallback && !isShuttingDown()) {
             runPlayerChain(candidates, index + 1);
         }
     };
 
     QObject::connect(process, &QProcess::finished, process,
                      [advance](int exitCode, QProcess::ExitStatus status) {
-                         advance(status == QProcess::NormalExit && exitCode == 0);
+                         const bool shouldFallback = (status == QProcess::NormalExit && exitCode != 0);
+                         advance(shouldFallback);
                      });
     QObject::connect(process, &QProcess::errorOccurred, process,
                      [advance](QProcess::ProcessError error) {
                          if (error == QProcess::FailedToStart) {
-                             advance(false);
+                             advance(true);
                          }
                      });
     process->start(cand.executable, cand.args);
@@ -295,18 +336,23 @@ void playDirect(Cue cue)
 
 void playCachedSample(const QString &pactl, const QString &sampleName, Cue cue)
 {
+    if (isShuttingDown()) {
+        return;
+    }
+    ensureQuitHook();
     auto *process = new QProcess(QCoreApplication::instance());
+    trackProcess(process);
     process->setStandardInputFile(QProcess::nullDevice());
     process->setStandardOutputFile(QProcess::nullDevice());
     process->setStandardErrorFile(QProcess::nullDevice());
 
     auto handled = std::make_shared<bool>(false);
-    auto finish = [process, cue, handled](bool ok) {
+    auto finish = [process, cue, handled](bool shouldFallback) {
         if (*handled) {
             return;
         }
         *handled = true;
-        if (!ok) {
+        if (shouldFallback && !isShuttingDown()) {
             preloadState().sampleNames.remove(static_cast<int>(cue));
             playDirect(cue);
         }
@@ -315,12 +361,13 @@ void playCachedSample(const QString &pactl, const QString &sampleName, Cue cue)
 
     QObject::connect(process, &QProcess::finished, process,
                      [finish](int exitCode, QProcess::ExitStatus status) {
-                         finish(status == QProcess::NormalExit && exitCode == 0);
+                         const bool shouldFallback = (status == QProcess::NormalExit && exitCode != 0);
+                         finish(shouldFallback);
                      });
     QObject::connect(process, &QProcess::errorOccurred, process,
                      [finish](QProcess::ProcessError error) {
                          if (error == QProcess::FailedToStart) {
-                             finish(false);
+                             finish(true);
                          }
                      });
     process->start(pactl, {QStringLiteral("play-sample"), sampleName});
@@ -330,7 +377,7 @@ void uploadNextAsync(int index, const std::shared_ptr<int> &uploadedCount)
 {
     PreloadState &state = preloadState();
     constexpr int kCount = static_cast<int>(std::size(kPreloadCues));
-    if (index >= kCount || !QCoreApplication::instance()) {
+    if (index >= kCount || isShuttingDown()) {
         state.preloadStarted = false;
         state.preloadAttempted = true;
         return;
@@ -352,6 +399,7 @@ void uploadNextAsync(int index, const std::shared_ptr<int> &uploadedCount)
 
     const QString sampleName = sampleNameFor(cue);
     auto *process = new QProcess(QCoreApplication::instance());
+    trackProcess(process);
     process->setStandardInputFile(QProcess::nullDevice());
     process->setStandardOutputFile(QProcess::nullDevice());
     process->setStandardErrorFile(QProcess::nullDevice());
@@ -367,7 +415,9 @@ void uploadNextAsync(int index, const std::shared_ptr<int> &uploadedCount)
             ++(*uploadedCount);
         }
         process->deleteLater();
-        uploadNextAsync(index + 1, uploadedCount);
+        if (!isShuttingDown()) {
+            uploadNextAsync(index + 1, uploadedCount);
+        }
     };
 
     QObject::connect(process, &QProcess::finished, process,
@@ -648,10 +698,34 @@ void clearCachedPaths()
     st.preloadAttempted = false;
 }
 
-void play(Cue cue)
+void shutdown()
 {
+    PreloadState &st = preloadState();
+    st.shuttingDown.store(true, std::memory_order_relaxed);
+    st.cacheGeneration.fetch_add(1, std::memory_order_relaxed);
+    const QVector<QPointer<QProcess>> procs = st.activeProcesses;
+    st.activeProcesses.clear();
+    for (const QPointer<QProcess> &proc : procs) {
+        if (!proc) {
+            continue;
+        }
+        proc->blockSignals(true);
+        if (proc->state() != QProcess::NotRunning) {
+            proc->kill();
+            proc->waitForFinished(300);
+        }
+        proc->deleteLater();
+    }
+    if (st.prepThread && st.prepThread->isRunning()) {
+        st.prepThread->wait(1500);
+    }
+}
+
+void play(Cue cue, bool triggerPreload)
+{
+    ensureQuitHook();
     PreloadState &state = preloadState();
-    if (state.muted) {
+    if (state.muted || isShuttingDown()) {
         return;
     }
 
@@ -662,7 +736,7 @@ void play(Cue cue)
         return;
     }
 
-    if (!state.preloadAttempted && !state.preloadStarted) {
+    if (triggerPreload && !state.preloadAttempted && !state.preloadStarted) {
         preload();
     }
 

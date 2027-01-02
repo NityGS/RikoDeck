@@ -181,6 +181,32 @@ bool UninstallEngine::isProtectedFromUninstall(const DesktopAppInfo &app,
             "Nexoid cannot uninstall itself while running."));
     }
 
+    // Hosted apps managed by external launchers (Steam, Lutris, Heroic, Bottles, Prism)
+    // must NEVER be uninstalled via XBPS/Flatpak (that would remove the parent launcher!).
+    if (app.origin == AppOrigin::Hosted) {
+        if (app.hostedKind == HostedAppKind::Steam) {
+            return block(
+                app.hostedAppId.isEmpty()
+                    ? QCoreApplication::translate(
+                          "UninstallEngine",
+                          "Managed by Steam — uninstall this game inside Steam so library manifests stay clean. You can still clean its shader cache or Proton data in Nexoid.")
+                    : QCoreApplication::translate(
+                          "UninstallEngine",
+                          "Managed by Steam (App ID %1) — uninstall this game inside Steam so library manifests stay clean. You can still clean its shader cache or Proton data in Nexoid.")
+                          .arg(app.hostedAppId));
+        }
+        if (app.hostedKind == HostedAppKind::Lutris
+            || app.hostedKind == HostedAppKind::Heroic
+            || app.hostedKind == HostedAppKind::Bottles
+            || app.hostedKind == HostedAppKind::PrismLauncher) {
+            const QString host = app.hostedPlatform.isEmpty() ? QStringLiteral("its launcher") : app.hostedPlatform;
+            return block(QCoreApplication::translate(
+                             "UninstallEngine",
+                             "Managed by %1 — uninstall this app inside %1 so its library stays consistent. You can still inspect or clean its local files in Nexoid.")
+                             .arg(host));
+        }
+    }
+
     if (allowProtectedSystem) {
         return false;
     }
@@ -326,7 +352,7 @@ UninstallEngine::UninstallPlan UninstallEngine::buildPlan(const DesktopAppInfo &
             rootFp.path = fpDir;
             rootFp.category = EntryCategory::Data;
             rootFp.isDirectory = true;
-            rootFp.note = QStringLiteral("Entire Flatpak sandbox data directory (~/.var/app/%1).").arg(app.flatpakId);
+            rootFp.note = QCoreApplication::translate("UninstallEngine", "Entire Flatpak sandbox data directory (~/.var/app/%1).").arg(app.flatpakId);
             plan.userDataPaths.append(rootFp);
         }
         const QString ovPath = cleanAbs(m_homeDir + QStringLiteral("/.local/share/flatpak/overrides/") + app.flatpakId);
@@ -342,7 +368,7 @@ UninstallEngine::UninstallPlan UninstallEngine::buildPlan(const DesktopAppInfo &
                 AppDataPath ov;
                 ov.path = ovPath;
                 ov.category = EntryCategory::FlatpakOverride;
-                ov.note = QStringLiteral("Per-app Flatpak sandbox override.");
+                ov.note = QCoreApplication::translate("UninstallEngine", "Per-app Flatpak sandbox override.");
                 plan.userDataPaths.append(ov);
             }
         }
@@ -426,15 +452,15 @@ UninstallEngine::UninstallPlan UninstallEngine::buildPlan(const DesktopAppInfo &
         plan.allowed = true;
         plan.requiresSudo = !plan.rootPathsToRemove.isEmpty();
         plan.commandDisplay = plan.requiresSudo
-            ? QStringLiteral("Remove AppImage folder %1 (via sudo) and desktop entry").arg(appRoot)
-            : QStringLiteral("Remove AppImage folder %1 and desktop entry (no sudo required)").arg(appRoot);
+            ? QCoreApplication::translate("UninstallEngine", "Remove AppImage folder %1 (via sudo) and desktop entry").arg(appRoot)
+            : QCoreApplication::translate("UninstallEngine", "Remove AppImage folder %1 and desktop entry (no sudo required)").arg(appRoot);
         return plan;
     }
 
     if (app.origin == AppOrigin::Flatpak) {
         if (app.flatpakId.isEmpty()) {
             plan.allowed = false;
-            plan.blockReason = QStringLiteral("Could not determine Flatpak application ID.");
+            plan.blockReason = QCoreApplication::translate("UninstallEngine", "Could not determine Flatpak application ID.");
             return plan;
         }
         plan.allowed = true;
@@ -450,7 +476,7 @@ UninstallEngine::UninstallPlan UninstallEngine::buildPlan(const DesktopAppInfo &
     if (app.origin == AppOrigin::Native) {
         if (app.xbpsPackage.isEmpty()) {
             plan.allowed = false;
-            plan.blockReason = QStringLiteral("Could not determine the owning XBPS package for %1.").arg(app.name);
+            plan.blockReason = QCoreApplication::translate("UninstallEngine", "Could not determine the owning XBPS package for %1.").arg(app.name);
             return plan;
         }
         plan.allowed = true;
@@ -480,21 +506,57 @@ UninstallEngine::UninstallPlan UninstallEngine::buildPlan(const DesktopAppInfo &
         return plan;
     }
 
+    if (app.origin == AppOrigin::Hosted) {
+        // Only remove the user's desktop shortcut (and optional user icon) — never touch
+        // the host browser, Wine, or launcher binary/package.
+        const QString homePrefix = m_homeDir + QLatin1Char('/');
+        if (!app.desktopFilePath.isEmpty()) {
+            const QString cleanDesktop = cleanAbs(app.desktopFilePath);
+            if (QFileInfo::exists(cleanDesktop) && cleanDesktop.startsWith(homePrefix)) {
+                plan.userPathsToRemove.append(cleanDesktop);
+            }
+        }
+        if (isAppSpecificIconName(app.iconName, app)) {
+            QStringList userIcons;
+            collectMatchingIcons(m_homeDir + QStringLiteral("/.local/share/icons/hicolor"), app.iconName, userIcons);
+            for (const QString &p : userIcons) {
+                if (p.startsWith(homePrefix) && !plan.userPathsToRemove.contains(p)) {
+                    plan.userPathsToRemove.append(p);
+                }
+            }
+        }
+        if (plan.userPathsToRemove.isEmpty()) {
+            plan.allowed = false;
+            plan.blockReason = QCoreApplication::translate(
+                                   "UninstallEngine",
+                                   "No removable user shortcut was found for %1.")
+                                   .arg(app.name);
+            return plan;
+        }
+        plan.allowed = true;
+        plan.requiresSudo = false;
+        plan.commandDisplay = QCoreApplication::translate(
+                                  "UninstallEngine",
+                                  "Remove %1 shortcut file(s) without uninstalling the host launcher or browser")
+                                  .arg(plan.userPathsToRemove.size());
+        return plan;
+    }
+
     // Local / user-installed app
     collectLocalArtifacts(app, plan);
     if (plan.rootPathsToRemove.isEmpty() && plan.userPathsToRemove.isEmpty()) {
         plan.allowed = false;
-        plan.blockReason = QStringLiteral("No removable local binary or launcher files were found for %1.").arg(app.name);
+        plan.blockReason = QCoreApplication::translate("UninstallEngine", "No removable local binary or launcher files were found for %1.").arg(app.name);
         return plan;
     }
 
     plan.allowed = true;
     plan.requiresSudo = !plan.rootPathsToRemove.isEmpty();
     plan.commandDisplay = plan.requiresSudo
-        ? QStringLiteral("Remove %1 local system files (via sudo) and %2 user files")
+        ? QCoreApplication::translate("UninstallEngine", "Remove %1 local system files (via sudo) and %2 user files")
               .arg(plan.rootPathsToRemove.size())
               .arg(plan.userPathsToRemove.size())
-        : QStringLiteral("Remove %1 local user files (no sudo required)")
+        : QCoreApplication::translate("UninstallEngine", "Remove %1 local user files (no sudo required)")
               .arg(plan.userPathsToRemove.size());
     return plan;
 }
@@ -504,7 +566,7 @@ bool UninstallEngine::verifySudoPassword(const QString &password, QString *error
     const QString sudoBin = QStandardPaths::findExecutable(QStringLiteral("sudo"));
     if (sudoBin.isEmpty()) {
         if (errorOut) {
-            *errorOut = QStringLiteral("sudo executable was not found in PATH.");
+            *errorOut = QCoreApplication::translate("UninstallEngine", "sudo executable was not found in PATH.");
         }
         return false;
     }
@@ -513,7 +575,7 @@ bool UninstallEngine::verifySudoPassword(const QString &password, QString *error
     proc.start(sudoBin, {QStringLiteral("-k"), QStringLiteral("-S"), QStringLiteral("-p"), QString(), QStringLiteral("-v")});
     if (!proc.waitForStarted(3000)) {
         if (errorOut) {
-            *errorOut = QStringLiteral("Could not start sudo.");
+            *errorOut = QCoreApplication::translate("UninstallEngine", "Could not start sudo.");
         }
         return false;
     }
@@ -527,7 +589,7 @@ bool UninstallEngine::verifySudoPassword(const QString &password, QString *error
     if (!proc.waitForFinished(10000)) {
         proc.kill();
         if (errorOut) {
-            *errorOut = QStringLiteral("Timed out waiting for sudo authentication.");
+            *errorOut = QCoreApplication::translate("UninstallEngine", "Timed out waiting for sudo authentication.");
         }
         return false;
     }
@@ -535,7 +597,9 @@ bool UninstallEngine::verifySudoPassword(const QString &password, QString *error
     if (proc.exitCode() != 0) {
         if (errorOut) {
             const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
-            *errorOut = err.isEmpty() ? QStringLiteral("Authentication failed (incorrect password).") : err;
+            *errorOut = err.isEmpty()
+                ? QCoreApplication::translate("UninstallEngine", "Authentication failed (incorrect password).")
+                : err;
         }
         return false;
     }
@@ -557,7 +621,7 @@ bool UninstallEngine::runProcessWithOptionalSudo(const QString &program,
         const QString sudoBin = QStandardPaths::findExecutable(QStringLiteral("sudo"));
         if (sudoBin.isEmpty()) {
             if (errorOut) {
-                *errorOut = QStringLiteral("sudo executable not found.");
+                *errorOut = QCoreApplication::translate("UninstallEngine", "sudo executable not found.");
             }
             return false;
         }
@@ -570,7 +634,7 @@ bool UninstallEngine::runProcessWithOptionalSudo(const QString &program,
 
     if (!proc.waitForStarted(5000)) {
         if (errorOut) {
-            *errorOut = QStringLiteral("Failed to launch %1.").arg(program);
+            *errorOut = QCoreApplication::translate("UninstallEngine", "Failed to launch %1.").arg(program);
         }
         return false;
     }
@@ -588,7 +652,7 @@ bool UninstallEngine::runProcessWithOptionalSudo(const QString &program,
     if (!proc.waitForFinished(timeoutMs)) {
         proc.kill();
         if (errorOut) {
-            *errorOut = QStringLiteral("Command timed out: %1").arg(program);
+            *errorOut = QCoreApplication::translate("UninstallEngine", "Command timed out: %1").arg(program);
         }
         return false;
     }
@@ -601,7 +665,7 @@ bool UninstallEngine::runProcessWithOptionalSudo(const QString &program,
     if (proc.exitCode() != 0) {
         if (errorOut) {
             *errorOut = combined.isEmpty()
-                ? QStringLiteral("%1 exited with code %2.").arg(program).arg(proc.exitCode())
+                ? QCoreApplication::translate("UninstallEngine", "%1 exited with code %2.").arg(program).arg(proc.exitCode())
                 : combined;
         }
         return false;
@@ -618,7 +682,9 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
 {
     UninstallResult result;
     if (!plan.allowed) {
-        result.error = plan.blockReason.isEmpty() ? QStringLiteral("Uninstall is not allowed for this app.") : plan.blockReason;
+        result.error = plan.blockReason.isEmpty()
+            ? QCoreApplication::translate("UninstallEngine", "Uninstall is not allowed for this app.")
+            : plan.blockReason;
         return result;
     }
 
@@ -647,11 +713,11 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
 
                 const ResetReport traceReport = engine.execute(app, existingTraces, opts);
                 if (traceReport.abortedByBackupFailure) {
-                    result.error = QStringLiteral("Backup failed before uninstall: %1").arg(traceReport.backupError);
+                    result.error = QCoreApplication::translate("UninstallEngine", "Backup failed before uninstall: %1").arg(traceReport.backupError);
                     return result;
                 }
                 if (traceReport.backupCreated) {
-                    result.logLines.append(QStringLiteral("  Backup saved: %1").arg(traceReport.backupPath));
+                    result.logLines.append(QCoreApplication::translate("UninstallEngine", "  Backup saved: %1").arg(traceReport.backupPath));
                 }
                 result.tracesRemoved = traceReport.succeededCount;
                 result.tracesFailed = traceReport.failedCount;
@@ -659,8 +725,8 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
                 for (const ResetItemResult &ir : traceReport.items) {
                     result.logLines.append(
                         ir.success
-                            ? QStringLiteral("    [OK] Removed trace %1").arg(ir.path)
-                            : QStringLiteral("    [WARN] Could not remove trace %1: %2").arg(ir.path, ir.error));
+                            ? QCoreApplication::translate("UninstallEngine", "    [OK] Removed trace %1").arg(ir.path)
+                            : QCoreApplication::translate("UninstallEngine", "    [WARN] Could not remove trace %1: %2").arg(ir.path, ir.error));
                 }
             }
         }
@@ -687,9 +753,9 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
                 }
             }
             if (ok) {
-                result.logLines.append(QStringLiteral("    [OK] Removed desktop entry %1").arg(desktopPath));
+                result.logLines.append(QCoreApplication::translate("UninstallEngine", "    [OK] Removed desktop entry %1").arg(desktopPath));
             } else {
-                result.error = QStringLiteral("Failed to remove desktop entry %1").arg(desktopPath);
+                result.error = QCoreApplication::translate("UninstallEngine", "Failed to remove desktop entry %1").arg(desktopPath);
                 return result;
             }
         }
@@ -700,7 +766,7 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
                 if (plan.rootPathsToRemove.contains(appRoot)) {
                     QString out;
                     QString err;
-                    result.logLines.append(QStringLiteral("  Removing AppImage folder via sudo: %1").arg(appRoot));
+                    result.logLines.append(QCoreApplication::translate("UninstallEngine", "  Removing AppImage folder via sudo: %1").arg(appRoot));
                     if (!runProcessWithOptionalSudo(QStringLiteral("/bin/rm"),
                                                     {QStringLiteral("-rf"), QStringLiteral("--"), appRoot},
                                                     true,
@@ -711,13 +777,13 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
                         result.error = err;
                         return result;
                     }
-                    result.logLines.append(QStringLiteral("    [OK] Removed %1").arg(appRoot));
+                    result.logLines.append(QCoreApplication::translate("UninstallEngine", "    [OK] Removed %1").arg(appRoot));
                 } else {
                     if (!QDir(appRoot).removeRecursively()) {
-                        result.error = QStringLiteral("Failed to remove AppImage folder %1").arg(appRoot);
+                        result.error = QCoreApplication::translate("UninstallEngine", "Failed to remove AppImage folder %1").arg(appRoot);
                         return result;
                     }
-                    result.logLines.append(QStringLiteral("    [OK] Removed %1").arg(appRoot));
+                    result.logLines.append(QCoreApplication::translate("UninstallEngine", "    [OK] Removed %1").arg(appRoot));
                 }
             } else {
                 // Keep config/data/cache/state intact; remove executable, launcher, icon, metadata, and temp files.
@@ -742,10 +808,11 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
                             ? QDir(p).removeRecursively()
                             : QFile::remove(p);
                         if (!ok) {
-                            result.error = QStringLiteral("Failed to remove %1").arg(p);
+                            result.error = QCoreApplication::translate("UninstallEngine", "Failed to remove %1").arg(p);
                             return result;
                         }
-                        result.logLines.append(QStringLiteral("    [OK] Removed %1").arg(p));
+                        result.logLines.append(
+                            QCoreApplication::translate("UninstallEngine", "    [OK] Removed %1").arg(p));
                     }
                 }
                 if (!rootTargets.isEmpty()) {
@@ -758,7 +825,8 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
                         return result;
                     }
                     for (const QString &p : rootTargets) {
-                        result.logLines.append(QStringLiteral("    [OK] Removed %1").arg(p));
+                        result.logLines.append(
+                            QCoreApplication::translate("UninstallEngine", "    [OK] Removed %1").arg(p));
                     }
                 }
 
@@ -788,25 +856,26 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
                         removedEmpty = QDir(appRoot).removeRecursively();
                     }
                     if (removedEmpty) {
-                        result.logLines.append(QStringLiteral("    [OK] Removed empty folder %1").arg(appRoot));
+                        result.logLines.append(QCoreApplication::translate("UninstallEngine", "    [OK] Removed empty folder %1").arg(appRoot));
                     } else {
-                        result.logLines.append(QStringLiteral("    [WARN] Could not remove empty folder %1").arg(appRoot));
+                        result.logLines.append(QCoreApplication::translate("UninstallEngine", "    [WARN] Could not remove empty folder %1").arg(appRoot));
                     }
                 } else {
                     result.logLines.append(
-                        QStringLiteral("  Preserved user data folders inside %1 (config/data/cache/state).").arg(appRoot));
+                        QCoreApplication::translate("UninstallEngine", "  Preserved user data folders inside %1 (config/data/cache/state).").arg(appRoot));
                 }
             }
         }
     } else if (app.origin == AppOrigin::Native) {
         const QString xbpsRemove = QStandardPaths::findExecutable(QStringLiteral("xbps-remove"));
         if (xbpsRemove.isEmpty()) {
-            result.error = QStringLiteral("xbps-remove not found in PATH.");
+            result.error = QCoreApplication::translate("UninstallEngine", "xbps-remove not found in PATH.");
             return result;
         }
         QString out;
         QString err;
-        result.logLines.append(QStringLiteral("  Running: %1").arg(plan.commandDisplay));
+        result.logLines.append(
+            QCoreApplication::translate("UninstallEngine", "  Running: %1").arg(plan.commandDisplay));
         if (!runProcessWithOptionalSudo(xbpsRemove,
                                         {QStringLiteral("-R"), QStringLiteral("-y"), app.xbpsPackage},
                                         true,
@@ -825,7 +894,7 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
     } else if (app.origin == AppOrigin::Flatpak) {
         const QString flatpakBin = QStandardPaths::findExecutable(QStringLiteral("flatpak"));
         if (flatpakBin.isEmpty()) {
-            result.error = QStringLiteral("flatpak not found in PATH.");
+            result.error = QCoreApplication::translate("UninstallEngine", "flatpak not found in PATH.");
             return result;
         }
         const QString scope = app.flatpakIsSystem ? QStringLiteral("--system") : QStringLiteral("--user");
@@ -839,7 +908,8 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
         fpArgs << QStringLiteral("-y") << app.flatpakId;
         QString out;
         QString err;
-        result.logLines.append(QStringLiteral("  Running: flatpak %1").arg(fpArgs.join(QLatin1Char(' '))));
+        result.logLines.append(
+            QCoreApplication::translate("UninstallEngine", "  Running: flatpak %1").arg(fpArgs.join(QLatin1Char(' '))));
         if (!runProcessWithOptionalSudo(flatpakBin,
                                         fpArgs,
                                         plan.requiresSudo,
@@ -869,7 +939,7 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
                 rmArgs.append(safeRootPaths);
                 QString out;
                 QString err;
-                result.logLines.append(QStringLiteral("  Removing %1 root-owned local files via sudo…").arg(safeRootPaths.size()));
+                result.logLines.append(QCoreApplication::translate("UninstallEngine", "  Removing %1 root-owned local files via sudo…").arg(safeRootPaths.size()));
                 if (!runProcessWithOptionalSudo(QStringLiteral("/bin/rm"),
                                                 rmArgs,
                                                 true,
@@ -881,7 +951,7 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
                     return result;
                 }
                 for (const QString &p : safeRootPaths) {
-                    result.logLines.append(QStringLiteral("    [OK] Removed %1").arg(p));
+                    result.logLines.append(QCoreApplication::translate("UninstallEngine", "    [OK] Removed %1").arg(p));
                 }
             }
         }
@@ -893,10 +963,10 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
                 ok = (fi.isDir() && !fi.isSymLink()) ? QDir(p).removeRecursively() : QFile::remove(p);
             }
             if (ok) {
-                result.logLines.append(QStringLiteral("    [OK] Removed %1").arg(p));
+                result.logLines.append(QCoreApplication::translate("UninstallEngine", "    [OK] Removed %1").arg(p));
             } else {
-                result.logLines.append(QStringLiteral("    [FAIL] Could not remove %1").arg(p));
-                result.error = QStringLiteral("Failed to remove %1").arg(p);
+                result.logLines.append(QCoreApplication::translate("UninstallEngine", "    [FAIL] Could not remove %1").arg(p));
+                result.error = QCoreApplication::translate("UninstallEngine", "Failed to remove %1").arg(p);
                 return result;
             }
         }
@@ -921,11 +991,11 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
             const ResetReport traceReport = engine.execute(app, existingTraces, opts);
             if (traceReport.abortedByBackupFailure) {
                 result.logLines.append(
-                    QStringLiteral("  [WARN] Trace cleanup skipped because backup failed: %1").arg(traceReport.backupError));
+                    QCoreApplication::translate("UninstallEngine", "  [WARN] Trace cleanup skipped because backup failed: %1").arg(traceReport.backupError));
                 result.tracesFailed += existingTraces.size();
             } else {
                 if (traceReport.backupCreated) {
-                    result.logLines.append(QStringLiteral("  Backup saved: %1").arg(traceReport.backupPath));
+                    result.logLines.append(QCoreApplication::translate("UninstallEngine", "  Backup saved: %1").arg(traceReport.backupPath));
                 }
                 result.tracesRemoved = traceReport.succeededCount;
                 result.tracesFailed = traceReport.failedCount;
@@ -933,8 +1003,8 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
                 for (const ResetItemResult &ir : traceReport.items) {
                     result.logLines.append(
                         ir.success
-                            ? QStringLiteral("    [OK] Removed trace %1").arg(ir.path)
-                            : QStringLiteral("    [WARN] Could not remove trace %1: %2").arg(ir.path, ir.error));
+                            ? QCoreApplication::translate("UninstallEngine", "    [OK] Removed trace %1").arg(ir.path)
+                            : QCoreApplication::translate("UninstallEngine", "    [WARN] Could not remove trace %1: %2").arg(ir.path, ir.error));
                 }
             }
         }
@@ -958,9 +1028,9 @@ UninstallEngine::UninstallResult UninstallEngine::execute(const DesktopAppInfo &
     }
 
     result.success = true;
-    result.summary = QStringLiteral("%1 was uninstalled cleanly").arg(app.name);
+    result.summary = QCoreApplication::translate("UninstallEngine", "%1 was uninstalled cleanly").arg(app.name);
     if (result.tracesRemoved > 0) {
-        result.summary += QStringLiteral(" (%1 user trace locations removed)").arg(result.tracesRemoved);
+        result.summary += QCoreApplication::translate("UninstallEngine", " (%1 user trace locations removed)").arg(result.tracesRemoved);
     }
     return result;
 }

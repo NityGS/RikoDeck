@@ -1,5 +1,6 @@
 #include "maintenancepanel.h"
 
+#include "uihelpers.h"
 #include "uisound.h"
 
 #include <QAbstractButton>
@@ -46,6 +47,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStyle>
+#include <QStyleOptionButton>
 #include <QStyleOptionViewItem>
 #include <QStyledItemDelegate>
 #include <QSysInfo>
@@ -569,8 +571,6 @@ QString detectUptimeShort()
     return QStringLiteral("%1m").arg(qMax<qint64>(1, mins));
 }
 
-void fixWrappedHeight(QLabel *label, int width);
-
 // Unified Nexoid dialog header matching Confirm App Reset (40x40 icon top-left aligned
 // flush with bold title + 2 px subtitle gap + 10 px icon-to-text spacing).
 void addMaintDialogHeader(QDialog *dialog,
@@ -613,165 +613,19 @@ void addMaintDialogHeader(QDialog *dialog,
     } else {
         titleLbl->setStyleSheet(QStringLiteral("QLabel { background: transparent; }"));
     }
-    fixWrappedHeight(titleLbl, headerTextW);
+    NexoidUi::fixWrappedLabelHeight(titleLbl, headerTextW);
     headerCol->addWidget(titleLbl, 0, Qt::AlignLeft);
 
     if (!subtitleText.isEmpty()) {
         auto *subLbl = new QLabel(subtitleText, dialog);
         subLbl->setStyleSheet(QStringLiteral("QLabel { color: %1; background: transparent; }").arg(mutedCol));
-        fixWrappedHeight(subLbl, headerTextW);
+        NexoidUi::fixWrappedLabelHeight(subLbl, headerTextW);
         headerCol->addWidget(subLbl, 0, Qt::AlignLeft);
     }
 
     headerRow->addLayout(headerCol);
     headerRow->addStretch(1);
     outer->addLayout(headerRow);
-}
-
-void configureFixedModalChrome(QDialog &dialog)
-{
-    dialog.setWindowFlags(Qt::Dialog | Qt::CustomizeWindowHint | Qt::WindowTitleHint
-                          | Qt::WindowSystemMenuHint | Qt::WindowCloseButtonHint);
-    dialog.setSizeGripEnabled(false);
-}
-
-void fixWrappedHeight(QLabel *label, int width)
-{
-    label->setWordWrap(true);
-    label->setFixedWidth(width);
-    label->ensurePolished();
-    const int h = label->heightForWidth(width);
-    if (h > 0) {
-        label->setFixedHeight(h);
-    }
-}
-
-void addBreezeSearchIconLocal(QLineEdit *edit)
-{
-    if (!edit) {
-        return;
-    }
-    QIcon baseIcon = QIcon::fromTheme(QStringLiteral("search"));
-    if (baseIcon.isNull()) {
-        baseIcon = QIcon::fromTheme(QStringLiteral("edit-find"));
-    }
-    QIcon shiftedIcon;
-    if (!baseIcon.isNull()) {
-        constexpr int kCanvasW = 22;
-        constexpr int kCanvasH = 16;
-        constexpr int kShiftX = 7;
-        for (qreal dpr : {1.0, 2.0}) {
-            QPixmap canvas(static_cast<int>(kCanvasW * dpr), static_cast<int>(kCanvasH * dpr));
-            canvas.setDevicePixelRatio(dpr);
-            canvas.fill(Qt::transparent);
-            QPainter painter(&canvas);
-            painter.drawPixmap(QPoint(kShiftX, 0), baseIcon.pixmap(QSize(16, 16), dpr));
-            shiftedIcon.addPixmap(canvas);
-        }
-    }
-    QAction *action = edit->addAction(shiftedIcon.isNull() ? baseIcon : shiftedIcon, QLineEdit::LeadingPosition);
-    const QList<QToolButton *> buttons = edit->findChildren<QToolButton *>();
-    for (QToolButton *button : buttons) {
-        if (button->defaultAction() == action) {
-            button->setIconSize(QSize(22, 16));
-            break;
-        }
-    }
-}
-
-void styleTitlePill(QFrame *pill, QLabel *label, const QColor &col)
-{
-    if (pill) {
-        pill->setStyleSheet(
-            QStringLiteral("QFrame#%1 {"
-                           " background-color: rgba(%2, %3, %4, 38);"
-                           " border: 1px solid rgba(%2, %3, %4, 145);"
-                           " border-radius: 5px; }")
-                .arg(pill->objectName())
-                .arg(col.red())
-                .arg(col.green())
-                .arg(col.blue()));
-    }
-    if (label) {
-        label->setStyleSheet(
-            QStringLiteral("QLabel { color: %1; background: transparent; }").arg(col.name()));
-    }
-}
-
-void styleSummaryBadge(QLabel *lbl, const QColor &col)
-{
-    if (!lbl) {
-        return;
-    }
-    lbl->setStyleSheet(
-        QStringLiteral("QLabel {"
-                       " background-color: rgba(%1, %2, %3, 38);"
-                       " color: %4;"
-                       " border: 1px solid rgba(%1, %2, %3, 145);"
-                       " padding: 2px 7px;"
-                       " border-radius: 5px; }")
-            .arg(col.red())
-            .arg(col.green())
-            .arg(col.blue())
-            .arg(col.name()));
-}
-
-// Shared 12 px hitbox / 6 px visual pill Breeze scrollbar CSS.
-QString buildBreezeScrollbarStyle(const QString &prefix,
-                                  const QColor &accent,
-                                  bool includeHorizontal = true,
-                                  int minHandle = 32)
-{
-    const QString sp = prefix.isEmpty() ? QString() : (prefix + QLatin1Char(' '));
-    QString css = QStringLiteral(
-                      "%1QScrollBar:vertical {"
-                      "  background: transparent; width: 12px; margin: 0px; padding: 4px 3px 4px 3px; border: none;"
-                      "}"
-                      "%1QScrollBar::handle:vertical {"
-                      "  background: rgba(%2, %3, %4, 175); min-height: %6px; border-radius: 3px;"
-                      "}"
-                      "%1QScrollBar::handle:vertical:hover,"
-                      "%1QScrollBar::handle:vertical:pressed {"
-                      "  background: %5;"
-                      "}"
-                      "%1QScrollBar::add-line:vertical,"
-                      "%1QScrollBar::sub-line:vertical,"
-                      "%1QScrollBar::add-page:vertical,"
-                      "%1QScrollBar::sub-page:vertical {"
-                      "  background: transparent; border: none; height: 0px;"
-                      "}")
-                      .arg(sp)
-                      .arg(accent.red())
-                      .arg(accent.green())
-                      .arg(accent.blue())
-                      .arg(accent.name())
-                      .arg(minHandle);
-    if (includeHorizontal) {
-        css += QStringLiteral(
-                   "%1QScrollBar:horizontal {"
-                   "  background: transparent; height: 12px; margin: 0px; padding: 3px 4px 3px 4px; border: none;"
-                   "}"
-                   "%1QScrollBar::handle:horizontal {"
-                   "  background: rgba(%2, %3, %4, 175); min-width: %6px; border-radius: 3px;"
-                   "}"
-                   "%1QScrollBar::handle:horizontal:hover,"
-                   "%1QScrollBar::handle:horizontal:pressed {"
-                   "  background: %5;"
-                   "}"
-                   "%1QScrollBar::add-line:horizontal,"
-                   "%1QScrollBar::sub-line:horizontal,"
-                   "%1QScrollBar::add-page:horizontal,"
-                   "%1QScrollBar::sub-page:horizontal {"
-                   "  background: transparent; border: none; width: 0px;"
-                   "}")
-                   .arg(sp)
-                   .arg(accent.red())
-                   .arg(accent.green())
-                   .arg(accent.blue())
-                   .arg(accent.name())
-                   .arg(minHandle);
-    }
-    return css;
 }
 
 // Sleek pixel-scrolled log/output container with crisp borders, transparent scroll corner,
@@ -805,58 +659,7 @@ QString buildPaddedLogViewStyle(const QString &selector,
                .arg(accent.green())
                .arg(accent.blue())
                .arg(fgCol)
-        + buildBreezeScrollbarStyle(selector, accent, true);
-}
-
-QString buildTableStyle(const QString &selector,
-                        const QString &baseBg,
-                        const QString &borderCol,
-                        const QColor &accent,
-                        const QString &fgCol,
-                        const QString &mutedCol,
-                        bool dark)
-{
-    const QString headerLine = dark
-        ? QStringLiteral("rgba(255, 255, 255, 24)")
-        : QStringLiteral("rgba(0, 0, 0, 24)");
-    return QStringLiteral(
-               "%1 {"
-               "  background-color: %2;"
-               "  border: 1px solid %3;"
-               "  border-radius: 5px;"
-               "  padding: 6px 8px;"
-               "  outline: none;"
-               "  selection-background-color: rgba(%4, %5, %6, 80);"
-               "  selection-color: %7;"
-               "}"
-               "%1:focus {"
-               "  border: 1px solid %3;"
-               "}"
-               "%1::corner {"
-               "  background: transparent;"
-               "}"
-               "%1 QHeaderView {"
-               "  background: transparent;"
-               "  border: none;"
-               "  margin-bottom: 4px;"
-               "}"
-               "%1 QHeaderView::section {"
-               "  background: transparent;"
-               "  color: %8;"
-               "  font-weight: 600;"
-               "  border: none;"
-               "  border-bottom: 1px solid %9;"
-               "  padding: 4px 10px 7px 10px;"
-               "}"
-               "%1::item {"
-               "  padding: 2px 6px;"
-               "}")
-               .arg(selector, baseBg, borderCol)
-               .arg(accent.red())
-               .arg(accent.green())
-               .arg(accent.blue())
-               .arg(fgCol, mutedCol, headerLine)
-        + buildBreezeScrollbarStyle(selector, accent, true);
+        + NexoidUi::buildBreezeScrollbarCss(selector, accent, true, 26, 3);
 }
 
 // Collapsible results tree styled with balanced log-output borders and Breeze scrollbars.
@@ -891,7 +694,7 @@ QString buildResultsTreeStyle(const QString &selector,
                .arg(accent.green())
                .arg(accent.blue())
                .arg(fgCol)
-        + buildBreezeScrollbarStyle(selector, accent, true);
+        + NexoidUi::buildBreezeScrollbarCss(selector, accent, true, 26, 3);
 }
 
 class MaintCollapsibleHeaderButton final : public QAbstractButton
@@ -930,7 +733,7 @@ public:
         row->addWidget(m_titleLabel, 0, Qt::AlignVCenter);
         row->addSpacing(10);
 
-        m_summaryLabel = new QLabel(this);
+        m_summaryLabel = new NexoidUi::ElidedLabel(this);
         QFont sf = QFontDatabase::systemFont(QFontDatabase::FixedFont);
         sf.setPointSize(9);
         m_summaryLabel->setFont(sf);
@@ -1056,7 +859,7 @@ void MaintenancePanel::buildUi()
     const QString mutedCol = dark ? QStringLiteral("#9aa4ae") : QStringLiteral("#55606c");
 
     auto *rootLayout = new QHBoxLayout(this);
-    rootLayout->setContentsMargins(16, 14, 16, 14);
+    rootLayout->setContentsMargins(12, 10, 12, 10);
     rootLayout->setSpacing(0);
 
     m_splitter = new QSplitter(Qt::Horizontal, this);
@@ -1099,7 +902,7 @@ void MaintenancePanel::buildUi()
     m_statusTitlePill->setObjectName(QStringLiteral("maintStatusTitlePill"));
     m_statusTitlePill->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     auto *titlePillLayout = new QHBoxLayout(m_statusTitlePill);
-    titlePillLayout->setContentsMargins(9, 2, 9, 2);
+    titlePillLayout->setContentsMargins(9, 3, 9, 3);
     titlePillLayout->setSpacing(0);
 
     m_statusTitleLabel = new QLabel(tr("READY"), m_statusTitlePill);
@@ -1137,7 +940,7 @@ void MaintenancePanel::buildUi()
         lbl->setFont(pillFont);
         lbl->setAlignment(Qt::AlignCenter);
         lbl->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        styleSummaryBadge(lbl, col);
+        NexoidUi::styleSummaryPill(lbl, col);
         return lbl;
     };
 
@@ -1172,13 +975,16 @@ void MaintenancePanel::buildUi()
     m_subTabs->setTabToolTip(
         kSubTabExclusions,
         tr("View and manage all built-in and manually added exclusions stored in the local database."));
+    connect(m_subTabs, &QTabWidget::currentChanged, this, [this](int) {
+        collapseDetails();
+    });
     rightLayout->addWidget(m_subTabs, 1);
 
     m_splitter->addWidget(leftPanel);
     m_splitter->addWidget(rightPanel);
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
-    m_splitter->setSizes({330, 1170});
+    m_splitter->setSizes({356, 1144});
 
     rootLayout->addWidget(m_splitter, 1);
 }
@@ -1186,7 +992,7 @@ void MaintenancePanel::buildUi()
 QWidget *MaintenancePanel::buildLeftPanel()
 {
     auto *container = new QWidget(m_splitter);
-    container->setMinimumWidth(315);
+    container->setMinimumWidth(348);
     auto *outerLayout = new QVBoxLayout(container);
     outerLayout->setContentsMargins(0, 0, 4, 0);
     outerLayout->setSpacing(8);
@@ -1412,11 +1218,12 @@ QWidget *MaintenancePanel::buildResultsSubPage()
     m_resultsSearchEdit = new QLineEdit(page);
     m_resultsSearchEdit->setPlaceholderText(tr("Filter maintenance results…"));
     m_resultsSearchEdit->setClearButtonEnabled(true);
-    addBreezeSearchIconLocal(m_resultsSearchEdit);
+    NexoidUi::addBreezeSearchIcon(m_resultsSearchEdit);
     connect(m_resultsSearchEdit, &QLineEdit::textChanged, this, &MaintenancePanel::onResultsFilterChanged);
     filterRow->addWidget(m_resultsSearchEdit, 1);
 
     m_resultsLevelFilter = new QComboBox(page);
+    m_resultsLevelFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_resultsLevelFilter->addItem(tr("All Results"), QStringLiteral("all"));
     m_resultsLevelFilter->addItem(tr("Issues (WARN / CRIT)"), QStringLiteral("issues"));
     m_resultsLevelFilter->addItem(tr("Critical Only"), QStringLiteral("crit"));
@@ -1424,7 +1231,7 @@ QWidget *MaintenancePanel::buildResultsSubPage()
     m_resultsLevelFilter->addItem(tr("OK Only"), QStringLiteral("ok"));
     m_resultsLevelFilter->addItem(tr("Info Only"), QStringLiteral("info"));
     m_resultsLevelFilter->addItem(tr("Excluded Only"), QStringLiteral("excluded"));
-    m_resultsLevelFilter->setMinimumWidth(165);
+    m_resultsLevelFilter->setMinimumWidth(145);
     connect(m_resultsLevelFilter, &QComboBox::currentIndexChanged, this, &MaintenancePanel::onResultsFilterChanged);
     filterRow->addWidget(m_resultsLevelFilter, 0);
 
@@ -1447,7 +1254,7 @@ QWidget *MaintenancePanel::buildResultsSubPage()
         QStringLiteral("QFrame#maintResultsEmptyCard {"
                        " background-color: %1;"
                        " border: 1px solid %2;"
-                       " border-radius: 5px; }")
+                       " border-radius: 6px; }")
             .arg(stripBg, borderCol));
     auto *phLayout = new QVBoxLayout(placeholderCard);
     phLayout->setContentsMargins(32, 32, 32, 32);
@@ -1569,17 +1376,18 @@ QWidget *MaintenancePanel::buildLogsSubPage()
     m_maintLogSearchEdit = new QLineEdit(page);
     m_maintLogSearchEdit->setPlaceholderText(tr("Filter maintenance log entries…"));
     m_maintLogSearchEdit->setClearButtonEnabled(true);
-    addBreezeSearchIconLocal(m_maintLogSearchEdit);
+    NexoidUi::addBreezeSearchIcon(m_maintLogSearchEdit);
     connect(m_maintLogSearchEdit, &QLineEdit::textChanged, this, &MaintenancePanel::onMaintLogFilterChanged);
     filterRow->addWidget(m_maintLogSearchEdit, 1);
 
     m_maintLogLevelFilter = new QComboBox(page);
+    m_maintLogLevelFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_maintLogLevelFilter->addItem(tr("All Levels"), QStringLiteral("all"));
     m_maintLogLevelFilter->addItem(tr("Success"), QStringLiteral("success"));
     m_maintLogLevelFilter->addItem(tr("Info"), QStringLiteral("info"));
     m_maintLogLevelFilter->addItem(tr("Warnings"), QStringLiteral("warning"));
     m_maintLogLevelFilter->addItem(tr("Errors"), QStringLiteral("error"));
-    m_maintLogLevelFilter->setMinimumWidth(140);
+    m_maintLogLevelFilter->setMinimumWidth(120);
     connect(m_maintLogLevelFilter, &QComboBox::currentIndexChanged, this, &MaintenancePanel::onMaintLogFilterChanged);
     filterRow->addWidget(m_maintLogLevelFilter, 0);
 
@@ -1613,21 +1421,24 @@ QWidget *MaintenancePanel::buildLogsSubPage()
     footerRow->setContentsMargins(0, 0, 0, 0);
     footerRow->setSpacing(8);
 
-    m_maintLogCountLabel = new QLabel(page);
+    m_maintLogCountLabel = new NexoidUi::ElidedLabel(page);
     m_maintLogCountLabel->setStyleSheet(QStringLiteral("QLabel { color: %1; background: transparent; }").arg(mutedCol));
     footerRow->addWidget(m_maintLogCountLabel, 1, Qt::AlignVCenter);
 
     m_maintLogExportBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-save")), tr("Export Log…"), page);
+    m_maintLogExportBtn->setMinimumHeight(30);
     m_maintLogExportBtn->setToolTip(tr("Save the Maintenance log to a text file"));
     connect(m_maintLogExportBtn, &QPushButton::clicked, this, &MaintenancePanel::onMaintLogExportClicked);
     footerRow->addWidget(m_maintLogExportBtn);
 
     m_maintLogCopyBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-copy")), tr("Copy"), page);
+    m_maintLogCopyBtn->setMinimumHeight(30);
     m_maintLogCopyBtn->setToolTip(tr("Copy visible Maintenance log entries to the clipboard"));
     connect(m_maintLogCopyBtn, &QPushButton::clicked, this, &MaintenancePanel::onMaintLogCopyClicked);
     footerRow->addWidget(m_maintLogCopyBtn);
 
     m_maintLogClearBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-clear")), tr("Clear"), page);
+    m_maintLogClearBtn->setMinimumHeight(30);
     m_maintLogClearBtn->setToolTip(tr("Clear the Maintenance log"));
     connect(m_maintLogClearBtn, &QPushButton::clicked, this, &MaintenancePanel::onMaintLogClearClicked);
     footerRow->addWidget(m_maintLogClearBtn);
@@ -1659,28 +1470,30 @@ QWidget *MaintenancePanel::buildExclusionsSubPage()
     m_exclSearchEdit = new QLineEdit(page);
     m_exclSearchEdit->setPlaceholderText(tr("Filter exclusions by label, pattern, scope, or reason…"));
     m_exclSearchEdit->setClearButtonEnabled(true);
-    addBreezeSearchIconLocal(m_exclSearchEdit);
+    NexoidUi::addBreezeSearchIcon(m_exclSearchEdit);
     connect(m_exclSearchEdit, &QLineEdit::textChanged, this, &MaintenancePanel::onExclFilterChanged);
     filterRow->addWidget(m_exclSearchEdit, 1);
 
     m_exclScopeFilter = new QComboBox(page);
+    m_exclScopeFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_exclScopeFilter->addItem(tr("All Scopes"), QStringLiteral("all"));
     m_exclScopeFilter->addItem(tr("Log lines"), QStringLiteral("log"));
     m_exclScopeFilter->addItem(tr("XBPS integrity"), QStringLiteral("xbps"));
     m_exclScopeFilter->addItem(tr("Diagnostic checks"), QStringLiteral("check"));
     m_exclScopeFilter->addItem(tr("All scopes (merged)"), QStringLiteral("any"));
-    m_exclScopeFilter->setMinimumWidth(150);
+    m_exclScopeFilter->setMinimumWidth(135);
     connect(m_exclScopeFilter, &QComboBox::currentIndexChanged, this, &MaintenancePanel::onExclFilterChanged);
     filterRow->addWidget(m_exclScopeFilter, 0);
 
     m_exclStateFilter = new QComboBox(page);
+    m_exclStateFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_exclStateFilter->addItem(tr("All Sources"), QStringLiteral("all"));
     m_exclStateFilter->addItem(tr("Manual only"), QStringLiteral("manual"));
     m_exclStateFilter->addItem(tr("Built-in only"), QStringLiteral("builtin"));
     m_exclStateFilter->addItem(tr("Enabled"), QStringLiteral("enabled"));
     m_exclStateFilter->addItem(tr("Disabled"), QStringLiteral("disabled"));
     m_exclStateFilter->addItem(tr("Matched in last run"), QStringLiteral("matched"));
-    m_exclStateFilter->setMinimumWidth(160);
+    m_exclStateFilter->setMinimumWidth(145);
     connect(m_exclStateFilter, &QComboBox::currentIndexChanged, this, &MaintenancePanel::onExclFilterChanged);
     filterRow->addWidget(m_exclStateFilter, 0);
 
@@ -1702,17 +1515,17 @@ QWidget *MaintenancePanel::buildExclusionsSubPage()
     m_exclTree->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_exclTree->setContextMenuPolicy(Qt::CustomContextMenu);
     m_exclTree->header()->setStretchLastSection(false);
+    m_exclTree->header()->setMinimumSectionSize(76);
     m_exclTree->header()->setSectionResizeMode(0, QHeaderView::Interactive);
-    m_exclTree->header()->setSectionResizeMode(1, QHeaderView::Interactive);
+    m_exclTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_exclTree->header()->setSectionResizeMode(2, QHeaderView::Stretch);
     m_exclTree->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     m_exclTree->header()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
-    m_exclTree->setColumnWidth(0, 240);
-    m_exclTree->setColumnWidth(1, 130);
+    m_exclTree->setColumnWidth(0, 220);
     m_exclTree->setItemDelegateForColumn(
         3, new ExclusionSourceDelegate(m_colors.critical, m_colors.positive, dark, m_exclTree));
-    m_exclTree->setStyleSheet(buildTableStyle(
-        QStringLiteral("QTreeWidget#maintExclusionsTree"), stripBg, borderCol, accent, fgCol, mutedCol, dark));
+    m_exclTree->setStyleSheet(NexoidUi::buildIntegratedTableStyle(
+        QStringLiteral("QTreeWidget#maintExclusionsTree"), stripBg, borderCol, accent, fgCol, mutedCol, dark, true, 0));
     connect(m_exclTree, &QTreeWidget::itemSelectionChanged, this, &MaintenancePanel::onExclSelectionChanged);
     connect(m_exclTree, &QTreeWidget::itemChanged, this, &MaintenancePanel::onExclItemChanged);
     connect(m_exclTree, &QTreeWidget::customContextMenuRequested, this, &MaintenancePanel::onExclContextMenu);
@@ -1733,6 +1546,7 @@ QWidget *MaintenancePanel::buildExclusionsSubPage()
     detailsOuter->setSpacing(6);
 
     auto *hdrBtn = new MaintCollapsibleHeaderButton(m_colors.normal, accent, m_colors.muted, m_exclDetailsCard);
+    m_exclDetailsToggleBtn = hdrBtn;
     m_exclDetailsToggleIcon = hdrBtn->iconLabel();
     m_exclDetailsToggleText = hdrBtn->titleLabel();
     m_exclDetailsSummary = hdrBtn->summaryLabel();
@@ -1769,14 +1583,12 @@ QWidget *MaintenancePanel::buildExclusionsSubPage()
         auto *lbl = new QLabel(m_exclDetailsBody);
         lbl->setFont(monoFont);
         lbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        styleSummaryBadge(lbl, col);
+        NexoidUi::styleSummaryPill(lbl, col);
         lbl->hide();
         return lbl;
     };
 
-    auto *pillsRow = new QHBoxLayout();
-    pillsRow->setContentsMargins(0, 0, 0, 0);
-    pillsRow->setSpacing(6);
+    auto *pillsRow = new NexoidUi::FlowLayout(nullptr, 0, 6, 6);
     m_exclPillMatch = makeMetaPill(m_colors.info);
     m_exclPillScope = makeMetaPill(m_colors.brandAccent);
     m_exclPillSource = makeMetaPill(m_colors.positive);
@@ -1787,7 +1599,6 @@ QWidget *MaintenancePanel::buildExclusionsSubPage()
     pillsRow->addWidget(m_exclPillSource);
     pillsRow->addWidget(m_exclPillHost);
     pillsRow->addWidget(m_exclPillStats);
-    pillsRow->addStretch(1);
     detailsLayout->addLayout(pillsRow);
 
     m_exclContentHeader = new QLabel(m_exclDetailsBody);
@@ -1839,27 +1650,31 @@ QWidget *MaintenancePanel::buildExclusionsSubPage()
     footerRow->setContentsMargins(0, 0, 0, 0);
     footerRow->setSpacing(8);
 
-    m_exclSummaryLabel = new QLabel(page);
+    m_exclSummaryLabel = new NexoidUi::ElidedLabel(page);
     m_exclSummaryLabel->setStyleSheet(QStringLiteral("QLabel { color: %1; background: transparent; }").arg(mutedCol));
     footerRow->addWidget(m_exclSummaryLabel, 1, Qt::AlignVCenter);
 
     m_exclBackupBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-save")), tr("Backup…"), page);
+    m_exclBackupBtn->setMinimumHeight(30);
     m_exclBackupBtn->setToolTip(tr("Save a JSON backup copy of your local exclusions database"));
     connect(m_exclBackupBtn, &QPushButton::clicked, this, &MaintenancePanel::onBackupExclusionsClicked);
     footerRow->addWidget(m_exclBackupBtn);
 
     m_exclRestoreBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-open")), tr("Restore…"), page);
+    m_exclRestoreBtn->setMinimumHeight(30);
     m_exclRestoreBtn->setToolTip(tr("Load and restore exclusions from a saved JSON backup file"));
     connect(m_exclRestoreBtn, &QPushButton::clicked, this, &MaintenancePanel::onRestoreExclusionsClicked);
     footerRow->addWidget(m_exclRestoreBtn);
 
     m_exclResetBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-undo")), tr("Reset Defaults…"), page);
+    m_exclResetBtn->setMinimumHeight(30);
     m_exclResetBtn->setToolTip(tr("Restore built-in Void Linux + KDE exclusions to their default enabled state"));
     connect(m_exclResetBtn, &QPushButton::clicked, this, &MaintenancePanel::onResetDefaultsClicked);
     footerRow->addWidget(m_exclResetBtn);
 
     m_exclRemoveBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Remove"), page);
     m_exclRemoveBtn->setObjectName(QStringLiteral("maintRemoveExclBtn"));
+    m_exclRemoveBtn->setMinimumHeight(30);
     m_exclRemoveBtn->setToolTip(tr("Permanently remove the selected manual exclusion from the local database"));
     m_exclRemoveBtn->setEnabled(false);
     const QColor redCol = m_colors.critical;
@@ -1937,6 +1752,13 @@ void MaintenancePanel::ensureSystemInfoLoaded()
         populateExclusionsTree();
     }
     if (!m_sysInfoLoaded) {
+        refreshSystemInfoCard();
+    }
+}
+
+void MaintenancePanel::refreshSystemInfo()
+{
+    if (m_sysInfoLoaded) {
         refreshSystemInfoCard();
     }
 }
@@ -2056,6 +1878,9 @@ void MaintenancePanel::retranslateUi()
         m_optVerbose->setToolTip(
             tr("Show additional diagnostic and package-stream details in Results and Maintenance Logs."));
     }
+    if (m_runButton) {
+        m_runButton->setToolTip(tr("Run the selected maintenance mode"));
+    }
     if (m_stopButton) {
         m_stopButton->setText(tr("Stop"));
         m_stopButton->setToolTip(tr("Stop the running maintenance job"));
@@ -2086,15 +1911,26 @@ void MaintenancePanel::retranslateUi()
         m_resultsLevelFilter->setItemText(4, tr("OK Only"));
         m_resultsLevelFilter->setItemText(5, tr("Info Only"));
         m_resultsLevelFilter->setItemText(6, tr("Excluded Only"));
+        m_resultsLevelFilter->updateGeometry();
     }
-    if (m_resultsWrapCheck) m_resultsWrapCheck->setText(tr("Wrap lines"));
+    if (m_resultsWrapCheck) {
+        m_resultsWrapCheck->setText(tr("Wrap lines"));
+        m_resultsWrapCheck->setToolTip(tr("Wrap long result lines to fit the panel width"));
+    }
     if (m_resultsEmptyTitle) m_resultsEmptyTitle->setText(tr("No maintenance results yet"));
     if (m_resultsEmptySub) {
         m_resultsEmptySub->setText(
             tr("Choose a mode on the left and press Run. Results stream here in collapsible sections, and you can exclude any finding locally."));
     }
-    if (m_copyResultBtn) m_copyResultBtn->setText(tr("Copy Line"));
-    if (m_excludeSelectedBtn) m_excludeSelectedBtn->setText(tr("Exclude Selected…"));
+    if (m_copyResultBtn) {
+        m_copyResultBtn->setText(tr("Copy Line"));
+        m_copyResultBtn->setToolTip(tr("Copy the selected result line to the clipboard"));
+    }
+    if (m_excludeSelectedBtn) {
+        m_excludeSelectedBtn->setText(tr("Exclude Selected…"));
+        m_excludeSelectedBtn->setToolTip(
+            tr("Add the selected finding or log line to the local exclusions database so future runs ignore it"));
+    }
 
     if (m_maintLogSearchEdit) m_maintLogSearchEdit->setPlaceholderText(tr("Filter maintenance log entries…"));
     if (m_maintLogLevelFilter) {
@@ -2104,15 +1940,28 @@ void MaintenancePanel::retranslateUi()
         m_maintLogLevelFilter->setItemText(2, tr("Info"));
         m_maintLogLevelFilter->setItemText(3, tr("Warnings"));
         m_maintLogLevelFilter->setItemText(4, tr("Errors"));
+        m_maintLogLevelFilter->updateGeometry();
     }
-    if (m_maintLogWrapCheck) m_maintLogWrapCheck->setText(tr("Wrap lines"));
+    if (m_maintLogWrapCheck) {
+        m_maintLogWrapCheck->setText(tr("Wrap lines"));
+        m_maintLogWrapCheck->setToolTip(tr("Wrap long log lines to fit the panel width"));
+    }
     if (m_maintLogView) {
         m_maintLogView->setPlaceholderText(
             tr("Maintenance diagnostics, cleanup steps, package updates, initramfs output, and exclusion updates appear here."));
     }
-    if (m_maintLogExportBtn) m_maintLogExportBtn->setText(tr("Export Log…"));
-    if (m_maintLogCopyBtn) m_maintLogCopyBtn->setText(tr("Copy"));
-    if (m_maintLogClearBtn) m_maintLogClearBtn->setText(tr("Clear"));
+    if (m_maintLogExportBtn) {
+        m_maintLogExportBtn->setText(tr("Export Log…"));
+        m_maintLogExportBtn->setToolTip(tr("Save the Maintenance log to a text file"));
+    }
+    if (m_maintLogCopyBtn) {
+        m_maintLogCopyBtn->setText(tr("Copy"));
+        m_maintLogCopyBtn->setToolTip(tr("Copy visible Maintenance log entries to the clipboard"));
+    }
+    if (m_maintLogClearBtn) {
+        m_maintLogClearBtn->setText(tr("Clear"));
+        m_maintLogClearBtn->setToolTip(tr("Clear the Maintenance log"));
+    }
 
     if (m_exclSearchEdit) m_exclSearchEdit->setPlaceholderText(tr("Filter exclusions by label, pattern, scope, or reason…"));
     if (m_exclScopeFilter) {
@@ -2124,6 +1973,7 @@ void MaintenancePanel::retranslateUi()
         if (m_exclScopeFilter->count() > 4) {
             m_exclScopeFilter->setItemText(4, tr("All scopes (merged)"));
         }
+        m_exclScopeFilter->updateGeometry();
     }
     if (m_exclStateFilter) {
         const QSignalBlocker b(m_exclStateFilter);
@@ -2133,6 +1983,7 @@ void MaintenancePanel::retranslateUi()
         m_exclStateFilter->setItemText(3, tr("Enabled"));
         m_exclStateFilter->setItemText(4, tr("Disabled"));
         m_exclStateFilter->setItemText(5, tr("Matched in last run"));
+        m_exclStateFilter->updateGeometry();
     }
     if (m_exclTree) {
         m_exclTree->setHeaderLabels({tr("Exclusion / Rule"), tr("Scope"), tr("Pattern"), tr("Source"), tr("Matches")});
@@ -2148,7 +1999,10 @@ void MaintenancePanel::retranslateUi()
         m_exclRestoreBtn->setText(tr("Restore…"));
         m_exclRestoreBtn->setToolTip(tr("Load and restore exclusions from a saved JSON backup file"));
     }
-    if (m_exclResetBtn) m_exclResetBtn->setText(tr("Reset Defaults…"));
+    if (m_exclResetBtn) {
+        m_exclResetBtn->setText(tr("Reset Defaults…"));
+        m_exclResetBtn->setToolTip(tr("Restore built-in Void Linux + KDE exclusions to their default enabled state"));
+    }
     if (m_exclRemoveBtn) m_exclRemoveBtn->setText(tr("Remove"));
 
     if (m_emittedLoading) {
@@ -2160,8 +2014,23 @@ void MaintenancePanel::retranslateUi()
     updateMaintLogFooter();
     if (!m_running && !m_summary.completed && !m_summary.canceled) {
         const bool dark = palette().color(QPalette::Window).lightness() < 128;
-        const QColor idleAccent(dark ? QStringLiteral("#9aa4ae") : QStringLiteral("#6b7280"));
+        const QColor idleAccent(dark ? QStringLiteral("#9aa4ae") : QStringLiteral("#55606c"));
         setStatusHeader(idleAccent, tr("READY"), tr("Select a maintenance mode and press Run to start."));
+    } else if (!m_running && m_summary.canceled) {
+        setStatusHeader(m_colors.muted,
+                        tr("Run cancelled"),
+                        tr("%1 was stopped before finishing.").arg(completionLabel(m_activeMode)));
+    } else if (!m_running && m_summary.completed) {
+        const QString completedSub = m_lastCompletedTime.isEmpty()
+            ? m_statusSubtitleLabel->text()
+            : tr("%1 completed at %2").arg(completionLabel(m_activeMode), m_lastCompletedTime);
+        if (m_summary.critCount > 0) {
+            setStatusHeader(m_colors.critical, tr("NEEDS ATTENTION"), completedSub);
+        } else if (m_summary.warnCount > 0) {
+            setStatusHeader(m_colors.brandAccent, tr("WARNINGS FOUND"), completedSub);
+        } else {
+            setStatusHeader(m_colors.positive, tr("SYSTEM HEALTHY"), completedSub);
+        }
     }
     if (m_dbLoaded) {
         const MaintenanceExclusion *sel = selectedExclusion();
@@ -2184,6 +2053,25 @@ void MaintenancePanel::focusSearch()
     } else if (m_resultsSearchEdit) {
         m_resultsSearchEdit->setFocus();
         m_resultsSearchEdit->selectAll();
+    }
+}
+
+void MaintenancePanel::collapseDetails()
+{
+    if (m_exclDetailsToggleBtn && m_exclDetailsToggleBtn->isChecked()) {
+        m_exclDetailsToggleBtn->setChecked(false);
+        return;
+    }
+    if (!m_exclDetailsExpanded) {
+        return;
+    }
+    m_exclDetailsExpanded = false;
+    setArrowIcon(m_exclDetailsToggleIcon, false);
+    if (m_exclDetailsToggleText) {
+        m_exclDetailsToggleText->setText(tr("View details"));
+    }
+    if (m_exclDetailsBody) {
+        m_exclDetailsBody->setVisible(false);
     }
 }
 
@@ -2385,7 +2273,7 @@ void MaintenancePanel::setRunningUi(bool running)
 
 void MaintenancePanel::setStatusHeader(const QColor &color, const QString &title, const QString &subtitle)
 {
-    styleTitlePill(m_statusTitlePill, m_statusTitleLabel, color);
+    NexoidUi::styleDynamicTitlePill(m_statusTitlePill, m_statusTitleLabel, color);
     if (m_statusTitleLabel) m_statusTitleLabel->setText(title);
     if (m_statusSubtitleLabel) m_statusSubtitleLabel->setText(subtitle);
 }
@@ -2437,9 +2325,10 @@ void MaintenancePanel::resetResults()
         m_resultsTree->clear();
     }
     m_summary = MaintenanceSummary();
+    m_lastCompletedTime.clear();
     if (m_resultsStack) m_resultsStack->setCurrentIndex(kResultsPlaceholderPage);
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    const QColor idleAccent(dark ? QStringLiteral("#9aa4ae") : QStringLiteral("#6b7280"));
+    const QColor idleAccent(dark ? QStringLiteral("#9aa4ae") : QStringLiteral("#55606c"));
     setStatusHeader(idleAccent, tr("READY"), tr("Select a maintenance mode and press Run to start."));
     updateSummaryPills();
     updateResultsButtons();
@@ -3977,6 +3866,7 @@ void MaintenancePanel::handleRunFinished(const MaintenanceSummary &summary)
     }
 
     const QString doneTime = QTime::currentTime().toString(QStringLiteral("HH:mm:ss"));
+    m_lastCompletedTime = doneTime;
     setStatusHeader(color, titleText, tr("%1 completed at %2").arg(doneLabel, doneTime));
 
     QString banner = tr("%1 finished: %2 OK · %3 WARN · %4 CRIT")
@@ -4625,7 +4515,7 @@ void MaintenancePanel::updateExclusionsDetails()
         m_exclPillSource->setText(
             e->builtIn ? tr("Built-in · Locked (uncheck to disable)")
                        : tr("Manual · Removable"));
-        styleSummaryBadge(m_exclPillSource, e->builtIn ? m_colors.critical : m_colors.positive);
+        NexoidUi::styleSummaryPill(m_exclPillSource, e->builtIn ? m_colors.critical : m_colors.positive);
         m_exclPillSource->show();
     }
     if (m_exclPillHost) {
@@ -4687,7 +4577,7 @@ void MaintenancePanel::updateExclusionsDetails()
         }
         const int availW = qMax(320, (m_exclTree ? m_exclTree->width() : 640) - 52);
         const bool needsHScroll = maxLinePx > availW;
-        const int hScrollH = needsHScroll ? 12 : 0;
+        const int hScrollH = needsHScroll ? 9 : 0;
         // Exact vertical height: lines + 8 px docMargin (4 top/bottom) + 4 px padding + 2 px border + optional hscroll
         const int exactH = static_cast<int>(renderedLines.size()) * fm.lineSpacing() + 14 + hScrollH;
         m_exclContentView->setFixedHeight(qBound(28, exactH, 118));
@@ -4880,7 +4770,7 @@ QVector<InstalledKernelInfo> MaintenancePanel::selectKernelsForInitramfsDialog(
     const QColor accent = palette().color(QPalette::Active, QPalette::Highlight);
 
     QDialog dialog(window() ? window() : this);
-    configureFixedModalChrome(dialog);
+    NexoidUi::configureFixedDialogChrome(dialog);
     dialog.setWindowTitle(tr("Regenerate Initramfs — Select Linux Kernel"));
     dialog.setWindowIcon(window() ? window()->windowIcon() : QApplication::windowIcon());
     UiSound::play(UiSound::Cue::Question);
@@ -4892,7 +4782,7 @@ QVector<InstalledKernelInfo> MaintenancePanel::selectKernelsForInitramfsDialog(
     dialog.setFixedWidth(dialogW);
 
     auto *outer = new QVBoxLayout(&dialog);
-    outer->setContentsMargins(14, 14, 14, 14);
+    outer->setContentsMargins(14, 12, 14, 12);
     outer->setSpacing(10);
 
     addMaintDialogHeader(
@@ -4900,7 +4790,7 @@ QVector<InstalledKernelInfo> MaintenancePanel::selectKernelsForInitramfsDialog(
         outer,
         QStringLiteral("applications-system"),
         tr("Select Linux kernel(s) for initramfs regeneration"),
-        QColor(),
+        m_colors.info,
         tr("Detected %1 installed kernel(s) on this system. Choose which initramfs images to rebuild.")
             .arg(availableKernels.size()),
         mutedCol,
@@ -4927,7 +4817,7 @@ QVector<InstalledKernelInfo> MaintenancePanel::selectKernelsForInitramfsDialog(
     scrollArea->setStyleSheet(
         QStringLiteral("QScrollArea#kernelSelectScroll { background: transparent; border: none; }"
                        "QScrollArea#kernelSelectScroll > QWidget > QWidget { background: transparent; }")
-        + buildBreezeScrollbarStyle(QString(), accent, false, 28));
+        + NexoidUi::buildBreezeScrollbarCss(QString(), accent, false, 22, 3));
 
     auto *listContainer = new QWidget(scrollArea);
     auto *listLayout = new QVBoxLayout(listContainer);
@@ -4950,7 +4840,7 @@ QVector<InstalledKernelInfo> MaintenancePanel::selectKernelsForInitramfsDialog(
             QStringLiteral("QFrame#kernelRowCard {"
                            " background-color: %1;"
                            " border: 1px solid %2;"
-                           " border-radius: 5px; }")
+                           " border-radius: 6px; }")
                 .arg(cardBg, borderCol));
         auto *rowLayout = new QVBoxLayout(rowCard);
         rowLayout->setContentsMargins(12, 8, 12, 8);
@@ -4974,7 +4864,7 @@ QVector<InstalledKernelInfo> MaintenancePanel::selectKernelsForInitramfsDialog(
         if (k.isRunning) {
             auto *runPill = new QLabel(tr("Running"), rowCard);
             runPill->setFont(badgeFont);
-            styleSummaryBadge(runPill, m_colors.positive);
+            NexoidUi::styleSummaryPill(runPill, m_colors.positive);
             topLine->addWidget(runPill, 0, Qt::AlignVCenter);
         }
 
@@ -4982,17 +4872,27 @@ QVector<InstalledKernelInfo> MaintenancePanel::selectKernelsForInitramfsDialog(
             k.xbpsPackage.isEmpty() ? tr("dracut / unmanaged") : tr("XBPS: %1").arg(k.xbpsPackage),
             rowCard);
         pkgPill->setFont(badgeFont);
-        styleSummaryBadge(pkgPill, k.xbpsPackage.isEmpty() ? m_colors.muted : m_colors.info);
+        NexoidUi::styleSummaryPill(pkgPill, k.xbpsPackage.isEmpty() ? m_colors.muted : m_colors.info);
         topLine->addWidget(pkgPill, 0, Qt::AlignVCenter);
         topLine->addStretch(1);
         rowLayout->addLayout(topLine);
+
+        cb->ensurePolished();
+        QStyleOptionButton cbOpt;
+        cbOpt.initFrom(cb);
+        const int cbIndent = qBound(
+            20,
+            cb->style()->subElementRect(QStyle::SE_CheckBoxContents, &cbOpt, cb).left(),
+            36);
 
         auto *cmdLbl = new QLabel(
             runnable ? (QStringLiteral("sudo ") + k.commandDisplay)
                      : tr("Unavailable (neither xbps-reconfigure nor dracut found)"),
             rowCard);
         cmdLbl->setFont(monoFont);
-        cmdLbl->setStyleSheet(QStringLiteral("QLabel { color: %1; background: transparent; padding-left: 24px; }")
+        cmdLbl->setWordWrap(true);
+        cmdLbl->setContentsMargins(cbIndent, 0, 0, 0);
+        cmdLbl->setStyleSheet(QStringLiteral("QLabel { color: %1; background: transparent; }")
                                   .arg(runnable ? mutedCol : m_colors.critical.name()));
         rowLayout->addWidget(cmdLbl);
 
@@ -5038,9 +4938,13 @@ QVector<InstalledKernelInfo> MaintenancePanel::selectKernelsForInitramfsDialog(
     btnRow->addStretch(1);
 
     auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Skip"), &dialog);
+    cancelBtn->setIconSize(QSize(16, 16));
+    cancelBtn->setMinimumHeight(30);
     auto *okBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-ok-apply")),
                                   tr("Regenerate Selected"),
                                   &dialog);
+    okBtn->setIconSize(QSize(16, 16));
+    okBtn->setMinimumHeight(30);
     okBtn->setDefault(true);
     btnRow->addWidget(cancelBtn);
     btnRow->addWidget(okBtn);
@@ -5103,7 +5007,7 @@ bool MaintenancePanel::openExclusionDialog(const MaintenanceExclusion *initial,
     }
 
     QDialog dialog(window() ? window() : this);
-    configureFixedModalChrome(dialog);
+    NexoidUi::configureFixedDialogChrome(dialog);
     dialog.setWindowTitle(
         isMerged ? tr("Exclude Maintenance Group") : tr("Exclude Maintenance Finding"));
     dialog.setWindowIcon(window() ? window()->windowIcon() : QApplication::windowIcon());
@@ -5115,7 +5019,7 @@ bool MaintenancePanel::openExclusionDialog(const MaintenanceExclusion *initial,
     dialog.setFixedWidth(dialogW);
 
     auto *outer = new QVBoxLayout(&dialog);
-    outer->setContentsMargins(14, 14, 14, 14);
+    outer->setContentsMargins(14, 12, 14, 12);
     outer->setSpacing(10);
 
     addMaintDialogHeader(
@@ -5124,7 +5028,7 @@ bool MaintenancePanel::openExclusionDialog(const MaintenanceExclusion *initial,
         QStringLiteral("dialog-information"),
         isMerged ? tr("Exclude %1 findings as one rule?").arg(sampleDisplayItems.size())
                  : tr("Exclude this finding?"),
-        QColor(),
+        m_colors.info,
         isMerged
             ? tr("All selected findings will be merged into one local rule and hidden on future runs. You can toggle or remove it anytime in Exclusions.")
             : tr("This item will be ignored on future maintenance runs. You can toggle or remove it anytime in Exclusions."),
@@ -5151,7 +5055,7 @@ bool MaintenancePanel::openExclusionDialog(const MaintenanceExclusion *initial,
             auto *lbl = new QLabel(text, sampleCard);
             lbl->setFont(badgeFont);
             lbl->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-            styleSummaryBadge(lbl, col);
+            NexoidUi::styleSummaryPill(lbl, col);
             return lbl;
         };
 
@@ -5207,7 +5111,7 @@ bool MaintenancePanel::openExclusionDialog(const MaintenanceExclusion *initial,
             scVal->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
             scVal->setStyleSheet(QStringLiteral("QLabel { background: transparent; }"));
             scVal->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            fixWrappedHeight(scVal, dialogW - 54);
+            NexoidUi::fixWrappedLabelHeight(scVal, dialogW - 54);
             scLayout->addWidget(scVal, 0, Qt::AlignLeft);
         } else {
             auto *listView = new QTextEdit(sampleCard);
@@ -5242,7 +5146,7 @@ bool MaintenancePanel::openExclusionDialog(const MaintenanceExclusion *initial,
             listView->moveCursor(QTextCursor::Start);
 
             const int availListW = qMax(260, dialogW - 76);
-            const int hScrollH = (maxLinePx > availListW) ? 12 : 0;
+            const int hScrollH = (maxLinePx > availListW) ? 9 : 0;
             const int desiredH = qBound(36, static_cast<int>(sampleDisplayItems.size()) * lfm.lineSpacing() + 14 + hScrollH, 176);
             listView->setFixedHeight(desiredH);
             scLayout->addWidget(listView);
@@ -5277,10 +5181,14 @@ bool MaintenancePanel::openExclusionDialog(const MaintenanceExclusion *initial,
     btnRow->addStretch(1);
 
     auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
+    cancelBtn->setIconSize(QSize(16, 16));
+    cancelBtn->setMinimumHeight(30);
     auto *saveBtn = new QPushButton(
         QIcon::fromTheme(QStringLiteral("dialog-ok-apply")),
         isMerged ? tr("Exclude All (%1)").arg(sampleDisplayItems.size()) : tr("Exclude"),
         &dialog);
+    saveBtn->setIconSize(QSize(16, 16));
+    saveBtn->setMinimumHeight(30);
     saveBtn->setDefault(true);
     btnRow->addWidget(cancelBtn);
     btnRow->addWidget(saveBtn);
@@ -5317,7 +5225,7 @@ bool MaintenancePanel::openExclusionDialog(const MaintenanceExclusion *initial,
 bool MaintenancePanel::confirmPromptDialog(const QString &question, bool defaultYes)
 {
     QDialog dialog(window() ? window() : this);
-    configureFixedModalChrome(dialog);
+    NexoidUi::configureFixedDialogChrome(dialog);
     dialog.setWindowTitle(tr("Confirm Maintenance Action"));
     dialog.setWindowIcon(window() ? window()->windowIcon() : QApplication::windowIcon());
     UiSound::play(UiSound::Cue::Question);
@@ -5326,7 +5234,7 @@ bool MaintenancePanel::confirmPromptDialog(const QString &question, bool default
     dialog.setFixedWidth(dialogW);
 
     auto *outer = new QVBoxLayout(&dialog);
-    outer->setContentsMargins(14, 14, 14, 14);
+    outer->setContentsMargins(14, 12, 14, 12);
     outer->setSpacing(12);
 
     auto *row = new QHBoxLayout();
@@ -5343,7 +5251,7 @@ bool MaintenancePanel::confirmPromptDialog(const QString &question, bool default
     msgLbl->setTextFormat(Qt::PlainText);
     msgLbl->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     msgLbl->setStyleSheet(QStringLiteral("QLabel { background: transparent; }"));
-    fixWrappedHeight(msgLbl, dialogW - 78);
+    NexoidUi::fixWrappedLabelHeight(msgLbl, dialogW - 78);
     row->addWidget(msgLbl, 0, Qt::AlignLeft | Qt::AlignVCenter);
     row->addStretch(1);
     outer->addLayout(row);
@@ -5353,7 +5261,11 @@ bool MaintenancePanel::confirmPromptDialog(const QString &question, bool default
     btnRow->setSpacing(8);
     btnRow->addStretch(1);
     auto *noBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("No"), &dialog);
+    noBtn->setIconSize(QSize(16, 16));
+    noBtn->setMinimumHeight(30);
     auto *yesBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-ok-apply")), tr("Yes"), &dialog);
+    yesBtn->setIconSize(QSize(16, 16));
+    yesBtn->setMinimumHeight(30);
     if (defaultYes) {
         yesBtn->setDefault(true);
     } else {
@@ -5382,7 +5294,7 @@ bool MaintenancePanel::confirmRemoveExclusionDialog(const MaintenanceExclusion &
     const bool spanish = isSpanish();
 
     QDialog dialog(window() ? window() : this);
-    configureFixedModalChrome(dialog);
+    NexoidUi::configureFixedDialogChrome(dialog);
     dialog.setWindowTitle(tr("Remove Manual Exclusion"));
     dialog.setWindowIcon(window() ? window()->windowIcon() : QApplication::windowIcon());
     UiSound::play(UiSound::Cue::Warning);
@@ -5394,7 +5306,7 @@ bool MaintenancePanel::confirmRemoveExclusionDialog(const MaintenanceExclusion &
     dialog.setFixedWidth(dialogW);
 
     auto *outer = new QVBoxLayout(&dialog);
-    outer->setContentsMargins(14, 14, 14, 14);
+    outer->setContentsMargins(14, 12, 14, 12);
     outer->setSpacing(10);
 
     addMaintDialogHeader(
@@ -5430,7 +5342,7 @@ bool MaintenancePanel::confirmRemoveExclusionDialog(const MaintenanceExclusion &
     ruleTitle->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     ruleTitle->setTextInteractionFlags(Qt::TextSelectableByMouse);
     ruleTitle->setStyleSheet(QStringLiteral("QLabel { color: %1; background: transparent; }").arg(fgCol));
-    fixWrappedHeight(ruleTitle, cardInnerW);
+    NexoidUi::fixWrappedLabelHeight(ruleTitle, cardInnerW);
     cardLayout->addWidget(ruleTitle, 0, Qt::AlignLeft);
 
     outer->addWidget(card);
@@ -5442,10 +5354,14 @@ bool MaintenancePanel::confirmRemoveExclusionDialog(const MaintenanceExclusion &
     btnRow->addStretch(1);
 
     auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
+    cancelBtn->setIconSize(QSize(16, 16));
+    cancelBtn->setMinimumHeight(30);
     cancelBtn->setDefault(true);
 
     auto *removeBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Remove Exclusion"), &dialog);
     removeBtn->setObjectName(QStringLiteral("maintConfirmRemoveBtn"));
+    removeBtn->setIconSize(QSize(16, 16));
+    removeBtn->setMinimumHeight(30);
     const QColor redCol = m_colors.critical;
     const QString redText = dark ? QStringLiteral("#ff7b86") : QStringLiteral("#b51f2d");
     removeBtn->setStyleSheet(
@@ -5454,7 +5370,7 @@ bool MaintenancePanel::confirmRemoveExclusionDialog(const MaintenanceExclusion &
                        "  color: %4;"
                        "  border: 1px solid rgba(%1, %2, %3, 185);"
                        "  border-radius: 4px;"
-                       "  padding: 5px 14px;"
+                       "  padding: 4px 12px;"
                        "  font-weight: 600;"
                        "}"
                        "QPushButton#maintConfirmRemoveBtn:hover {"
@@ -5490,7 +5406,7 @@ bool MaintenancePanel::confirmAutoYesDialog()
     const QString mutedCol = dark ? QStringLiteral("#9aa4ae") : QStringLiteral("#55606c");
 
     QDialog dialog(window() ? window() : this);
-    configureFixedModalChrome(dialog);
+    NexoidUi::configureFixedDialogChrome(dialog);
     dialog.setWindowTitle(tr("Auto-confirm Enabled"));
     dialog.setWindowIcon(window() ? window()->windowIcon() : QApplication::windowIcon());
     UiSound::play(UiSound::Cue::Warning);
@@ -5499,7 +5415,7 @@ bool MaintenancePanel::confirmAutoYesDialog()
     dialog.setFixedWidth(dialogW);
 
     auto *outer = new QVBoxLayout(&dialog);
-    outer->setContentsMargins(14, 14, 14, 14);
+    outer->setContentsMargins(14, 12, 14, 12);
     outer->setSpacing(10);
 
     addMaintDialogHeader(
@@ -5516,7 +5432,11 @@ bool MaintenancePanel::confirmAutoYesDialog()
     auto *btnRow = new QHBoxLayout();
     btnRow->addStretch(1);
     auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
+    cancelBtn->setIconSize(QSize(16, 16));
+    cancelBtn->setMinimumHeight(30);
     auto *runBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("media-playback-start")), tr("Run Automatically"), &dialog);
+    runBtn->setIconSize(QSize(16, 16));
+    runBtn->setMinimumHeight(30);
     cancelBtn->setDefault(true);
     btnRow->addWidget(cancelBtn);
     btnRow->addWidget(runBtn);
@@ -5537,7 +5457,7 @@ bool MaintenancePanel::confirmStopDialog()
     const QString mutedCol = dark ? QStringLiteral("#9aa4ae") : QStringLiteral("#55606c");
 
     QDialog dialog(window() ? window() : this);
-    configureFixedModalChrome(dialog);
+    NexoidUi::configureFixedDialogChrome(dialog);
     dialog.setWindowTitle(tr("Stop Running Maintenance Job"));
     dialog.setWindowIcon(window() ? window()->windowIcon() : QApplication::windowIcon());
     UiSound::play(UiSound::Cue::Warning);
@@ -5546,7 +5466,7 @@ bool MaintenancePanel::confirmStopDialog()
     dialog.setFixedWidth(dialogW);
 
     auto *outer = new QVBoxLayout(&dialog);
-    outer->setContentsMargins(14, 14, 14, 14);
+    outer->setContentsMargins(14, 12, 14, 12);
     outer->setSpacing(10);
 
     addMaintDialogHeader(
@@ -5554,7 +5474,7 @@ bool MaintenancePanel::confirmStopDialog()
         outer,
         QStringLiteral("dialog-warning"),
         tr("Stop the running maintenance job?"),
-        QColor(),
+        m_colors.brandAccent,
         tr("Stopping a cleanup or system update halfway may leave some steps incomplete."),
         mutedCol,
         dialogW);
@@ -5562,7 +5482,10 @@ bool MaintenancePanel::confirmStopDialog()
     auto *btnRow = new QHBoxLayout();
     btnRow->addStretch(1);
     auto *keepBtn = new QPushButton(tr("Keep Running"), &dialog);
+    keepBtn->setMinimumHeight(30);
     auto *stopBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("process-stop")), tr("Stop Job"), &dialog);
+    stopBtn->setIconSize(QSize(16, 16));
+    stopBtn->setMinimumHeight(30);
     keepBtn->setDefault(true);
     btnRow->addWidget(keepBtn);
     btnRow->addWidget(stopBtn);
@@ -5583,16 +5506,21 @@ bool MaintenancePanel::confirmResetDefaultsDialog(bool *clearManualOut)
     const QString mutedCol = dark ? QStringLiteral("#9aa4ae") : QStringLiteral("#55606c");
 
     QDialog dialog(window() ? window() : this);
-    configureFixedModalChrome(dialog);
+    NexoidUi::configureFixedDialogChrome(dialog);
     dialog.setWindowTitle(tr("Reset Built-in Exclusions"));
     dialog.setWindowIcon(window() ? window()->windowIcon() : QApplication::windowIcon());
     UiSound::play(UiSound::Cue::Question);
 
-    const int dialogW = 520;
+    const QString clearText = tr("Also delete all manually added exclusions from this PC");
+    const QFontMetrics fm(dialog.font());
+    int dialogW = qMax(520, fm.horizontalAdvance(clearText) + 64);
+    if (QScreen *scr = screen()) {
+        dialogW = qMin(dialogW, qMax(460, static_cast<int>(scr->availableGeometry().width() * 0.88)));
+    }
     dialog.setFixedWidth(dialogW);
 
     auto *outer = new QVBoxLayout(&dialog);
-    outer->setContentsMargins(14, 14, 14, 14);
+    outer->setContentsMargins(14, 12, 14, 12);
     outer->setSpacing(10);
 
     addMaintDialogHeader(
@@ -5600,12 +5528,12 @@ bool MaintenancePanel::confirmResetDefaultsDialog(bool *clearManualOut)
         outer,
         QStringLiteral("dialog-question"),
         tr("Restore built-in Void Linux + KDE exclusions?"),
-        QColor(),
+        m_colors.info,
         tr("Re-enables all universal Void Linux + KDE rules. Manual exclusions are kept unless checked below."),
         mutedCol,
         dialogW);
 
-    auto *clearCheck = new QCheckBox(tr("Also delete all manually added exclusions from this PC"), &dialog);
+    auto *clearCheck = new QCheckBox(clearText, &dialog);
     clearCheck->setChecked(false);
     clearCheck->setEnabled(m_db.manualCount() > 0);
     outer->addWidget(clearCheck);
@@ -5613,7 +5541,11 @@ bool MaintenancePanel::confirmResetDefaultsDialog(bool *clearManualOut)
     auto *btnRow = new QHBoxLayout();
     btnRow->addStretch(1);
     auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
+    cancelBtn->setIconSize(QSize(16, 16));
+    cancelBtn->setMinimumHeight(30);
     auto *resetBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-undo")), tr("Restore Defaults"), &dialog);
+    resetBtn->setIconSize(QSize(16, 16));
+    resetBtn->setMinimumHeight(30);
     cancelBtn->setDefault(true);
     btnRow->addWidget(cancelBtn);
     btnRow->addWidget(resetBtn);
@@ -5645,16 +5577,24 @@ bool MaintenancePanel::confirmRestoreBackupDialog(const QString &filePath,
     const QString fgCol = palette().color(QPalette::WindowText).name();
 
     QDialog dialog(window() ? window() : this);
-    configureFixedModalChrome(dialog);
+    NexoidUi::configureFixedDialogChrome(dialog);
     dialog.setWindowTitle(tr("Restore Exclusions Backup"));
     dialog.setWindowIcon(window() ? window()->windowIcon() : QApplication::windowIcon());
     UiSound::play(UiSound::Cue::Question);
 
-    const int dialogW = 540;
+    const QString replaceText =
+        tr("Replace current exclusions and built-in states with this backup (recommended)");
+    const QString mergeText =
+        tr("Merge manual exclusions from this backup into current database (keep existing rules)");
+    const QFontMetrics fm(dialog.font());
+    int dialogW = qMax(540, qMax(fm.horizontalAdvance(replaceText), fm.horizontalAdvance(mergeText)) + 64);
+    if (QScreen *scr = screen()) {
+        dialogW = qMin(dialogW, qMax(480, static_cast<int>(scr->availableGeometry().width() * 0.88)));
+    }
     dialog.setFixedWidth(dialogW);
 
     auto *outer = new QVBoxLayout(&dialog);
-    outer->setContentsMargins(14, 14, 14, 14);
+    outer->setContentsMargins(14, 12, 14, 12);
     outer->setSpacing(10);
 
     addMaintDialogHeader(
@@ -5662,7 +5602,7 @@ bool MaintenancePanel::confirmRestoreBackupDialog(const QString &filePath,
         outer,
         QStringLiteral("document-open"),
         tr("Load exclusions from backup file?"),
-        QColor(),
+        m_colors.info,
         tr("Choose whether to replace your current exclusions with the backup or merge new manual rules."),
         mutedCol,
         dialogW);
@@ -5685,7 +5625,7 @@ bool MaintenancePanel::confirmRestoreBackupDialog(const QString &filePath,
     bf.setBold(true);
     fileLbl->setFont(bf);
     fileLbl->setStyleSheet(QStringLiteral("QLabel { color: %1; background: transparent; }").arg(fgCol));
-    fixWrappedHeight(fileLbl, cardInnerW);
+    NexoidUi::fixWrappedLabelHeight(fileLbl, cardInnerW);
     cardLayout->addWidget(fileLbl);
 
     QStringList metaParts;
@@ -5702,14 +5642,12 @@ bool MaintenancePanel::confirmRestoreBackupDialog(const QString &filePath,
     }
     auto *metaLbl = new QLabel(metaParts.join(QStringLiteral(" · ")), card);
     metaLbl->setStyleSheet(QStringLiteral("QLabel { color: %1; background: transparent; }").arg(mutedCol));
-    fixWrappedHeight(metaLbl, cardInnerW);
+    NexoidUi::fixWrappedLabelHeight(metaLbl, cardInnerW);
     cardLayout->addWidget(metaLbl);
     outer->addWidget(card);
 
-    auto *replaceRadio = new QRadioButton(
-        tr("Replace current exclusions and built-in states with this backup (recommended)"), &dialog);
-    auto *mergeRadio = new QRadioButton(
-        tr("Merge manual exclusions from this backup into current database (keep existing rules)"), &dialog);
+    auto *replaceRadio = new QRadioButton(replaceText, &dialog);
+    auto *mergeRadio = new QRadioButton(mergeText, &dialog);
     replaceRadio->setChecked(true);
     outer->addWidget(replaceRadio);
     outer->addWidget(mergeRadio);
@@ -5717,7 +5655,11 @@ bool MaintenancePanel::confirmRestoreBackupDialog(const QString &filePath,
     auto *btnRow = new QHBoxLayout();
     btnRow->addStretch(1);
     auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
+    cancelBtn->setIconSize(QSize(16, 16));
+    cancelBtn->setMinimumHeight(30);
     auto *restoreBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-open")), tr("Restore Backup"), &dialog);
+    restoreBtn->setIconSize(QSize(16, 16));
+    restoreBtn->setMinimumHeight(30);
     cancelBtn->setDefault(true);
     btnRow->addWidget(cancelBtn);
     btnRow->addWidget(restoreBtn);

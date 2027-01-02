@@ -73,7 +73,7 @@ QWidget *MainWindow::buildAppImagesPage()
             .arg(stripBg, borderCol));
 
     auto *cardLayout = new QHBoxLayout(statusCard);
-    cardLayout->setContentsMargins(10, 7, 10, 7);
+    cardLayout->setContentsMargins(12, 8, 12, 8);
     cardLayout->setSpacing(10);
 
     auto *metaCol = new QVBoxLayout();
@@ -194,6 +194,7 @@ QWidget *MainWindow::buildAppImagesPage()
     m_appImagesTree->setObjectName(QStringLiteral("appImagesTree"));
     m_appImagesTree->setColumnCount(5);
     m_appImagesTree->setHeaderLabels({tr("Application"), tr("Version"), tr("Size"), tr("Storage"), tr("Folder")});
+    m_appImagesTree->headerItem()->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
     m_appImagesTree->setRootIsDecorated(false);
     m_appImagesTree->setUniformRowHeights(true);
     m_appImagesTree->setAlternatingRowColors(false);
@@ -280,9 +281,7 @@ QWidget *MainWindow::buildAppImagesPage()
         return lbl;
     };
 
-    auto *pillsRow = new QHBoxLayout();
-    pillsRow->setContentsMargins(0, 0, 0, 0);
-    pillsRow->setSpacing(6);
+    auto *pillsRow = new FlowLayout(nullptr, 0, 6, 6);
     m_appImagePillSlug = makePill();
     m_appImagePillVersion = makePill();
     m_appImagePillStorage = makePill();
@@ -297,7 +296,6 @@ QWidget *MainWindow::buildAppImagesPage()
     pillsRow->addWidget(m_appImagePillSha);
     pillsRow->addWidget(m_appImagePillUpdated);
     pillsRow->addWidget(m_appImagePillDesktop);
-    pillsRow->addStretch(1);
     detailsLayout->addLayout(pillsRow);
 
     m_appImageDetailsBody->hide();
@@ -326,6 +324,7 @@ QWidget *MainWindow::buildAppImagesPage()
                                                               QIcon::fromTheme(QStringLiteral("application-x-executable"))),
                                              tr("Launch App"),
                                              page);
+    m_appImageLaunchButton->setMinimumHeight(30);
     m_appImageLaunchButton->setEnabled(false);
     m_appImageLaunchButton->setToolTip(tr("Launch the selected AppImage using its Nexoid launcher wrapper"));
     connect(m_appImageLaunchButton, &QPushButton::clicked, this, &MainWindow::onAppImageLaunchClicked);
@@ -334,6 +333,7 @@ QWidget *MainWindow::buildAppImagesPage()
     m_appImageOpenFolderButton = new QPushButton(QIcon::fromTheme(QStringLiteral("folder-open")),
                                                  tr("Open Folder"),
                                                  page);
+    m_appImageOpenFolderButton->setMinimumHeight(30);
     m_appImageOpenFolderButton->setEnabled(false);
     m_appImageOpenFolderButton->setToolTip(tr("Open the dedicated /nexoidappimg/<app>/ folder in Dolphin"));
     connect(m_appImageOpenFolderButton, &QPushButton::clicked, this, &MainWindow::onAppImageOpenFolderClicked);
@@ -342,15 +342,17 @@ QWidget *MainWindow::buildAppImagesPage()
     m_appImageInspectButton = new QPushButton(QIcon::fromTheme(QStringLiteral("document-open")),
                                               tr("Inspect Configs"),
                                               page);
+    m_appImageInspectButton->setMinimumHeight(30);
     m_appImageInspectButton->setEnabled(false);
     m_appImageInspectButton->setToolTip(
-        tr("Open this AppImage in Visible Apps to inspect or reset its configs, cache, and data"));
+        tr("Open this AppImage in Installed Apps to inspect or reset its configs, cache, and data"));
     connect(m_appImageInspectButton, &QPushButton::clicked, this, &MainWindow::onAppImageInspectInOverviewClicked);
     actionRow->addWidget(m_appImageInspectButton);
 
     m_appImageCopyPathButton = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-copy")),
                                                tr("Copy Path"),
                                                page);
+    m_appImageCopyPathButton->setMinimumHeight(30);
     m_appImageCopyPathButton->setEnabled(false);
     m_appImageCopyPathButton->setToolTip(tr("Copy the AppImage folder path to the clipboard"));
     connect(m_appImageCopyPathButton, &QPushButton::clicked, this, &MainWindow::onAppImageCopyPathClicked);
@@ -361,7 +363,7 @@ QWidget *MainWindow::buildAppImagesPage()
     m_appImageInstallButton = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")),
                                               tr("Install AppImage…"),
                                               page);
-    m_appImageInstallButton->setMinimumHeight(32);
+    m_appImageInstallButton->setMinimumHeight(30);
     m_appImageInstallButton->setToolTip(
         tr("Select an .AppImage file to install into /nexoidappimg/<app>/ and create its desktop entry"));
     connect(m_appImageInstallButton, &QPushButton::clicked, this, &MainWindow::onAppImageInstallClicked);
@@ -370,7 +372,7 @@ QWidget *MainWindow::buildAppImagesPage()
     m_appImageUpdateButton = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")),
                                              tr("Update AppImage…"),
                                              page);
-    m_appImageUpdateButton->setMinimumHeight(32);
+    m_appImageUpdateButton->setMinimumHeight(30);
     m_appImageUpdateButton->setEnabled(false);
     m_appImageUpdateButton->setToolTip(
         tr("Choose a newer .AppImage file to replace the executable and update its desktop entry while preserving configs and data"));
@@ -381,7 +383,7 @@ QWidget *MainWindow::buildAppImagesPage()
                                                 tr("Uninstall AppImage"),
                                                 page);
     m_appImageUninstallButton->setObjectName(QStringLiteral("appImageUninstallButton"));
-    m_appImageUninstallButton->setMinimumHeight(32);
+    m_appImageUninstallButton->setMinimumHeight(30);
     m_appImageUninstallButton->setEnabled(false);
     const QColor redCol = m_critColor;
     const QString redText = dark ? QStringLiteral("#ff7b86") : QStringLiteral("#b51f2d");
@@ -463,13 +465,6 @@ void MainWindow::populateAppImagesTab(const QString &preserveSlug)
         return;
     }
 
-    if (m_tabs && m_tabs->count() > kTabAppImages) {
-        m_tabs->setTabText(kTabAppImages,
-                           m_installedAppImages.isEmpty()
-                               ? tr("AppImage Manager")
-                               : tr("AppImage Manager (%1)").arg(m_installedAppImages.size()));
-    }
-
     const QString keepSlug = !preserveSlug.isEmpty()
         ? preserveSlug
         : (currentInstalledAppImage() ? currentInstalledAppImage()->slug : QString());
@@ -477,6 +472,7 @@ void MainWindow::populateAppImagesTab(const QString &preserveSlug)
 
     const int prevSortCol = m_appImagesTree->header()->sortIndicatorSection();
     const Qt::SortOrder prevSortOrd = m_appImagesTree->header()->sortIndicatorOrder();
+    m_appImagesTree->setUpdatesEnabled(false);
     m_appImagesTree->blockSignals(true);
     m_appImagesTree->setSortingEnabled(false);
     m_appImagesTree->clear();
@@ -555,6 +551,7 @@ void MainWindow::populateAppImagesTab(const QString &preserveSlug)
         m_appImagesTree->setCurrentItem(restoreItem);
     }
     m_appImagesTree->blockSignals(false);
+    m_appImagesTree->setUpdatesEnabled(true);
 
     if (m_installedAppImages.isEmpty()) {
         m_appImagesStack->setCurrentIndex(kPathsEmptyPage);
@@ -692,7 +689,7 @@ void MainWindow::updateAppImageSummary()
         QStringLiteral("background-color: rgba(%1, %2, %3, 38);"
                        " color: %4;"
                        " border: 1px solid rgba(%1, %2, %3, 145);"
-                       " padding: 3px 9px;"
+                       " padding: 2px 8px;"
                        " border-radius: 5px;")
             .arg(pillCol.red())
             .arg(pillCol.green())
@@ -760,25 +757,16 @@ void MainWindow::updateAppImageActionButtons()
     const QColor violetCol(dark ? QStringLiteral("#c58af9") : QStringLiteral("#6f42c1"));
     const QColor tealCol(dark ? QStringLiteral("#4fd1c5") : QStringLiteral("#0d7c74"));
 
-    auto setPill = [](QLabel *pill, const QColor &col, const QString &text, const QString &tip = QString()) {
+    auto setPill = [](QLabel *pill, const QColor &col, const QString &text) {
         if (!pill || text.isEmpty()) {
             if (pill) {
                 pill->hide();
             }
             return;
         }
-        pill->setStyleSheet(
-            QStringLiteral("background-color: rgba(%1, %2, %3, 38);"
-                           " color: %4;"
-                           " border: 1px solid rgba(%1, %2, %3, 145);"
-                           " padding: 2px 8px;"
-                           " border-radius: 5px;")
-                .arg(col.red())
-                .arg(col.green())
-                .arg(col.blue())
-                .arg(col.name()));
+        styleSummaryPill(pill, col);
         pill->setText(text);
-        pill->setToolTip(tip);
+        pill->setToolTip(QString());
         pill->show();
     };
 
@@ -794,16 +782,13 @@ void MainWindow::updateAppImageActionButtons()
     }
     m_appImageDetailsDescLabel->setText(desc.isEmpty() ? rec->rootDir : desc);
 
-    setPill(m_appImagePillSlug, m_infoColor, tr("Folder: %1").arg(rec->slug), rec->rootDir);
+    setPill(m_appImagePillSlug, m_infoColor, tr("Folder: %1").arg(rec->slug));
     setPill(m_appImagePillVersion,
             m_brandAccent,
             rec->version.isEmpty() ? QString() : tr("Version: %1").arg(rec->version));
     setPill(m_appImagePillStorage,
             rec->isolateData ? m_posColor : m_mutedColor,
-            rec->isolateData ? tr("Isolated: config/data/cache/state") : tr("Storage: Standard Home"),
-            rec->isolateData
-                ? tr("XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME, and XDG_STATE_HOME are isolated inside %1").arg(rec->rootDir)
-                : tr("Uses standard user XDG paths inside your home directory"));
+            rec->isolateData ? tr("Isolated: config/data/cache/state") : tr("Storage: Standard Home"));
     setPill(m_appImagePillDataSize,
             tealCol,
             rec->isolateData
@@ -811,19 +796,16 @@ void MainWindow::updateAppImageActionButtons()
                 : QString());
     setPill(m_appImagePillSha,
             violetCol,
-            rec->sha256.isEmpty() ? QString() : tr("SHA-256: %1…").arg(rec->sha256.left(12)),
-            rec->sha256);
+            rec->sha256.isEmpty() ? QString() : tr("SHA-256: %1…").arg(rec->sha256.left(12)));
 
     const QString tsIso = !rec->updatedAtIso.isEmpty() ? rec->updatedAtIso : rec->installedAtIso;
     const QString formattedDate = XbpsInstallHistory::formatDisplayDate(tsIso);
     setPill(m_appImagePillUpdated,
             m_mutedColor,
-            formattedDate.isEmpty() ? QString() : tr("Updated: %1").arg(formattedDate),
-            tsIso);
+            formattedDate.isEmpty() ? QString() : tr("Updated: %1").arg(formattedDate));
     setPill(m_appImagePillDesktop,
             rec->desktopEntryExists ? m_posColor : m_critColor,
-            rec->desktopEntryExists ? tr("Desktop entry: Active") : tr("Desktop entry: Missing"),
-            rec->desktopFilePath);
+            rec->desktopEntryExists ? tr("Desktop entry: Active") : tr("Desktop entry: Missing"));
 
     m_appImageDetailsBody->setVisible(m_appImageDetailsExpanded);
     m_appImageDetailsCard->show();
@@ -866,6 +848,16 @@ void MainWindow::onUpdateCurrentAppImageClicked()
     }
     const DesktopAppInfo *app = currentApp();
     if (!app || app->origin != AppOrigin::AppImage || app->appImageSlug.isEmpty()) {
+        return;
+    }
+    m_processMonitor.refresh();
+    if (m_processMonitor.statusForApp(*app).running) {
+        const QString appId = app->desktopId;
+        const QString appName = app->name;
+        rebuildAppList(appId);
+        showMessage(KMessageWidget::Warning,
+                    tr("%1 is currently running. Close it first before updating its AppImage.").arg(appName),
+                    true);
         return;
     }
     showUpdateAppImageDialog(app->appImageSlug);
@@ -919,9 +911,7 @@ void MainWindow::onAppImageInspectInOverviewClicked()
         m_originFilter->setCurrentIndex(0);
     }
     rebuildAppList(targetDesktopId);
-    if (m_tabs) {
-        m_tabs->setCurrentIndex(kTabOverview);
-    }
+    navigateTo(kTabApplications, kSubAppsInstalled);
 }
 
 void MainWindow::onAppImageCopyPathClicked()
@@ -949,7 +939,7 @@ void MainWindow::onAppImageContextMenu(const QPoint &pos)
     updateAct->setEnabled(!m_appImageActionBusy);
     menu.addSeparator();
     QAction *folderAct = menu.addAction(QIcon::fromTheme(QStringLiteral("folder-open")), tr("Open Folder"));
-    QAction *inspectAct = menu.addAction(QIcon::fromTheme(QStringLiteral("document-open")), tr("Inspect in Visible Apps"));
+    QAction *inspectAct = menu.addAction(QIcon::fromTheme(QStringLiteral("document-open")), tr("Inspect in Installed Apps"));
     QAction *copyAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), tr("Copy Folder Path"));
     menu.addSeparator();
     QAction *uninstallAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Uninstall AppImage"));
@@ -1005,7 +995,8 @@ void MainWindow::onAppImageUninstallClicked()
         appCopy.appImageIsolateData = rec->isolateData;
         appCopy.resolvedBinaryPath = rec->appImagePath;
         appCopy.binaryName = QFileInfo(rec->appImagePath).fileName();
-        m_resolver.resolve(appCopy, m_includeDangerousSystem);
+        AppPathResolver resolver(QDir::homePath(), m_appImageManager.rootDir());
+        resolver.resolve(appCopy, m_includeDangerousSystem);
     }
 
     const UninstallEngine::UninstallPlan plan = m_uninstallEngine.buildPlan(appCopy, false, m_includeDangerousSystem);
@@ -1146,8 +1137,9 @@ void MainWindow::showInstallAppImageDialog(const QString &initialFilePath)
     auto *titleLbl = new QLabel(tr("Install AppImage into %1").arg(m_appImageManager.rootDir()), &dialog);
     QFont titleFont = dialog.font();
     titleFont.setBold(true);
-    titleFont.setPointSizeF(titleFont.pointSizeF() + 2.0);
+    titleFont.setPointSizeF(titleFont.pointSizeF() + 1.5);
     titleLbl->setFont(titleFont);
+    titleLbl->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(m_infoColor.name()));
     headerCol->addWidget(titleLbl);
 
     auto *subtitleLbl = new QLabel(
@@ -1363,17 +1355,19 @@ void MainWindow::showInstallAppImageDialog(const QString &initialFilePath)
     btnRow->setSpacing(8);
     btnRow->addStretch(1);
 
+    auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
+    cancelBtn->setIconSize(QSize(16, 16));
+    cancelBtn->setMinimumHeight(30);
+    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
+    btnRow->addWidget(cancelBtn);
+
     auto *installBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")), tr("Install AppImage"), &dialog);
-    installBtn->setMinimumHeight(32);
+    installBtn->setIconSize(QSize(16, 16));
+    installBtn->setMinimumHeight(30);
     installBtn->setEnabled(false);
     installBtn->setDefault(true);
     connect(installBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
     btnRow->addWidget(installBtn);
-
-    auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
-    cancelBtn->setMinimumHeight(32);
-    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
-    btnRow->addWidget(cancelBtn);
     outer->addLayout(btnRow);
 
     // Shared dialog state
@@ -1391,7 +1385,7 @@ void MainWindow::showInstallAppImageDialog(const QString &initialFilePath)
         const QString cleanSlug = AppImageManager::sanitizeSlug(
             slugEdit->text().trimmed().isEmpty() ? nameEdit->text() : slugEdit->text());
         const QString fullDir = m_appImageManager.rootDir() + QLatin1Char('/') + cleanSlug;
-        targetDirLbl->setText(fullDir + QStringLiteral("  (config, data, cache, state)"));
+        targetDirLbl->setText(fullDir + tr("  (config, data, cache, state)"));
 
         bool alreadyExists = false;
         for (const InstalledAppImage &installed : m_installedAppImages) {
@@ -1770,8 +1764,9 @@ void MainWindow::showUpdateAppImageDialog(const QString &slug)
     auto *titleLbl = new QLabel(tr("Update %1").arg(existing.name), &dialog);
     QFont titleFont = dialog.font();
     titleFont.setBold(true);
-    titleFont.setPointSizeF(titleFont.pointSizeF() + 2.0);
+    titleFont.setPointSizeF(titleFont.pointSizeF() + 1.5);
     titleLbl->setFont(titleFont);
+    titleLbl->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(m_infoColor.name()));
     headerCol->addWidget(titleLbl);
 
     auto *curMetaLbl = new QLabel(
@@ -2006,19 +2001,21 @@ void MainWindow::showUpdateAppImageDialog(const QString &slug)
     btnRow->setSpacing(8);
     btnRow->addStretch(1);
 
+    auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
+    cancelBtn->setIconSize(QSize(16, 16));
+    cancelBtn->setMinimumHeight(30);
+    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
+    btnRow->addWidget(cancelBtn);
+
     auto *updateBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")),
                                       tr("Replace && Update AppImage"),
                                       &dialog);
-    updateBtn->setMinimumHeight(32);
+    updateBtn->setIconSize(QSize(16, 16));
+    updateBtn->setMinimumHeight(30);
     updateBtn->setEnabled(false);
     updateBtn->setDefault(true);
     connect(updateBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
     btnRow->addWidget(updateBtn);
-
-    auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
-    cancelBtn->setMinimumHeight(32);
-    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
-    btnRow->addWidget(cancelBtn);
     outer->addLayout(btnRow);
 
     struct UpdateDialogState {

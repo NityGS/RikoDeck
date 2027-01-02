@@ -1,5 +1,6 @@
 #include "runitservicespanel.h"
 
+#include "uihelpers.h"
 #include "uisound.h"
 
 #include <QAbstractItemView>
@@ -47,6 +48,7 @@
 #include <QTextEdit>
 #include <QTextStream>
 #include <QThread>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QUrl>
@@ -239,9 +241,8 @@ public:
         row->addWidget(m_titleLabel, 0, Qt::AlignVCenter);
         row->addSpacing(8);
 
-        m_summaryLabel = new QLabel(this);
+        m_summaryLabel = new NexoidUi::ElidedLabel(this);
         m_summaryLabel->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(mutedColor.name()));
-        m_summaryLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         row->addWidget(m_summaryLabel, 1, Qt::AlignVCenter);
 
         updateTitleColor(false);
@@ -298,182 +299,6 @@ void setArrowIcon(QLabel *label, bool expanded)
     label->setPixmap(ic.pixmap(QSize(14, 14), label->devicePixelRatioF()));
 }
 
-void addBreezeSearchIconSvc(QLineEdit *edit)
-{
-    if (!edit) {
-        return;
-    }
-    QIcon baseIcon = QIcon::fromTheme(QStringLiteral("search"));
-    if (baseIcon.isNull()) {
-        baseIcon = QIcon::fromTheme(QStringLiteral("edit-find"));
-    }
-    QIcon shiftedIcon;
-    if (!baseIcon.isNull()) {
-        constexpr int kCanvasW = 22;
-        constexpr int kCanvasH = 16;
-        constexpr int kShiftX = 7;
-        for (qreal dpr : {1.0, 2.0}) {
-            QPixmap canvas(static_cast<int>(kCanvasW * dpr), static_cast<int>(kCanvasH * dpr));
-            canvas.setDevicePixelRatio(dpr);
-            canvas.fill(Qt::transparent);
-            QPainter painter(&canvas);
-            painter.drawPixmap(QPoint(kShiftX, 0), baseIcon.pixmap(QSize(16, 16), dpr));
-            shiftedIcon.addPixmap(canvas);
-        }
-    }
-    QAction *action = edit->addAction(shiftedIcon.isNull() ? baseIcon : shiftedIcon, QLineEdit::LeadingPosition);
-    const QList<QToolButton *> buttons = edit->findChildren<QToolButton *>();
-    for (QToolButton *button : buttons) {
-        if (button->defaultAction() == action) {
-            button->setIconSize(QSize(22, 16));
-            break;
-        }
-    }
-}
-
-void styleServiceTitlePill(QFrame *pill, QLabel *label, const QColor &col)
-{
-    if (pill) {
-        pill->setStyleSheet(
-            QStringLiteral("QFrame#%1 {"
-                           " background-color: rgba(%2, %3, %4, 38);"
-                           " border: 1px solid rgba(%2, %3, %4, 145);"
-                           " border-radius: 5px; }")
-                .arg(pill->objectName())
-                .arg(col.red())
-                .arg(col.green())
-                .arg(col.blue()));
-    }
-    if (label) {
-        label->setStyleSheet(QStringLiteral("QLabel { color: %1; background: transparent; }").arg(col.name()));
-    }
-}
-
-void styleServiceSummaryPill(QLabel *lbl, const QColor &col)
-{
-    if (!lbl) {
-        return;
-    }
-    lbl->setStyleSheet(
-        QStringLiteral("QLabel {"
-                       " background-color: rgba(%1, %2, %3, 38);"
-                       " color: %4;"
-                       " border: 1px solid rgba(%1, %2, %3, 145);"
-                       " padding: 3px 8px;"
-                       " border-radius: 5px; }")
-            .arg(col.red())
-            .arg(col.green())
-            .arg(col.blue())
-            .arg(col.name()));
-}
-
-QString buildServiceScrollbarCss(const QString &prefix,
-                                 const QColor &accent,
-                                 bool includeHorizontal = true,
-                                 int minHandle = 32)
-{
-    const QString sp = prefix.isEmpty() ? QString() : (prefix + QLatin1Char(' '));
-    QString css = QStringLiteral(
-                      "%1QScrollBar:vertical {"
-                      "  background: transparent; width: 12px; margin: 0px; padding: 4px 3px 4px 3px; border: none;"
-                      "}"
-                      "%1QScrollBar::handle:vertical {"
-                      "  background: rgba(%2, %3, %4, 175); min-height: %6px; border-radius: 3px;"
-                      "}"
-                      "%1QScrollBar::handle:vertical:hover,"
-                      "%1QScrollBar::handle:vertical:pressed {"
-                      "  background: %5;"
-                      "}"
-                      "%1QScrollBar::add-line:vertical,"
-                      "%1QScrollBar::sub-line:vertical,"
-                      "%1QScrollBar::add-page:vertical,"
-                      "%1QScrollBar::sub-page:vertical {"
-                      "  background: transparent; border: none; height: 0px;"
-                      "}")
-                      .arg(sp)
-                      .arg(accent.red())
-                      .arg(accent.green())
-                      .arg(accent.blue())
-                      .arg(accent.name())
-                      .arg(minHandle);
-    if (includeHorizontal) {
-        css += QStringLiteral(
-                   "%1QScrollBar:horizontal {"
-                   "  background: transparent; height: 12px; margin: 0px; padding: 3px 4px 3px 4px; border: none;"
-                   "}"
-                   "%1QScrollBar::handle:horizontal {"
-                   "  background: rgba(%2, %3, %4, 175); min-width: %6px; border-radius: 3px;"
-                   "}"
-                   "%1QScrollBar::handle:horizontal:hover,"
-                   "%1QScrollBar::handle:horizontal:pressed {"
-                   "  background: %5;"
-                   "}"
-                   "%1QScrollBar::add-line:horizontal,"
-                   "%1QScrollBar::sub-line:horizontal,"
-                   "%1QScrollBar::add-page:horizontal,"
-                   "%1QScrollBar::sub-page:horizontal {"
-                   "  background: transparent; border: none; width: 0px;"
-                   "}")
-                   .arg(sp)
-                   .arg(accent.red())
-                   .arg(accent.green())
-                   .arg(accent.blue())
-                   .arg(accent.name())
-                   .arg(minHandle);
-    }
-    return css;
-}
-
-QString buildServiceTableCss(const QString &selector,
-                             const QString &baseBg,
-                             const QString &borderCol,
-                             const QColor &accent,
-                             const QString &fgCol,
-                             const QString &mutedCol,
-                             bool dark)
-{
-    const QString headerLine = dark
-        ? QStringLiteral("rgba(255, 255, 255, 24)")
-        : QStringLiteral("rgba(0, 0, 0, 24)");
-    return QStringLiteral(
-               "%1 {"
-               "  background-color: %2;"
-               "  border: 1px solid %3;"
-               "  border-radius: 5px;"
-               "  padding: 6px 8px;"
-               "  outline: none;"
-               "  selection-background-color: rgba(%4, %5, %6, 80);"
-               "  selection-color: %7;"
-               "}"
-               "%1:focus {"
-               "  border: 1px solid %3;"
-               "}"
-               "%1 QHeaderView {"
-               "  background: transparent;"
-               "  border: none;"
-               "  margin-bottom: 4px;"
-               "}"
-               "%1 QHeaderView::section {"
-               "  background: transparent;"
-               "  color: %8;"
-               "  font-weight: 600;"
-               "  border: none;"
-               "  border-bottom: 1px solid %9;"
-               "  padding: 4px 10px 7px 10px;"
-               "}"
-               "%1::item {"
-               "  height: 34px;"
-               "  padding: 2px 6px;"
-               "}"
-               "%1::corner { background: transparent; }")
-               .arg(selector, baseBg, borderCol)
-               .arg(accent.red())
-               .arg(accent.green())
-               .arg(accent.blue())
-               .arg(fgCol, mutedCol, headerLine)
-           + buildServiceScrollbarCss(selector, accent, true, 32);
-}
-
 QString buildServiceTextViewCss(const QString &selector,
                                 const QString &baseBg,
                                 const QString &borderCol,
@@ -498,7 +323,7 @@ QString buildServiceTextViewCss(const QString &selector,
                .arg(accent.green())
                .arg(fgCol)
                .arg(accent.blue())
-           + buildServiceScrollbarCss(selector, accent, true, 28);
+           + NexoidUi::buildBreezeScrollbarCss(selector, accent, true, 22, 3);
 }
 
 QString buildRedActionButtonCss(const QString &objectName, const QColor &redCol, bool dark)
@@ -533,26 +358,6 @@ QString buildRedActionButtonCss(const QString &objectName, const QColor &redCol,
         .arg(redText, redCol.name(), objectName);
 }
 
-void configureFixedDialogChromeSvc(QDialog &dialog)
-{
-    dialog.setWindowFlags(Qt::Dialog | Qt::CustomizeWindowHint | Qt::WindowTitleHint
-                          | Qt::WindowSystemMenuHint | Qt::WindowCloseButtonHint);
-    dialog.setSizeGripEnabled(false);
-}
-
-void fixWrappedLabelHeightSvc(QLabel *label, int width)
-{
-    if (!label) {
-        return;
-    }
-    label->setWordWrap(true);
-    label->setFixedWidth(width);
-    label->ensurePolished();
-    const int h = label->heightForWidth(width);
-    if (h > 0) {
-        label->setFixedHeight(h);
-    }
-}
 } // namespace
 
 RunitServicesPanel::RunitServicesPanel(const PaletteColors &colors, QWidget *parent)
@@ -584,8 +389,19 @@ void RunitServicesPanel::stopWorkers()
 void RunitServicesPanel::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    if (m_detailsExpanded) {
-        updateDetailsTabsHeight();
+    if (m_detailsExpanded && !m_detailsResizePending
+        && (!event || event->size() != event->oldSize())) {
+        m_detailsResizePending = true;
+        QPointer<RunitServicesPanel> guard(this);
+        QTimer::singleShot(0, this, [guard]() {
+            if (!guard) {
+                return;
+            }
+            guard->m_detailsResizePending = false;
+            if (guard->m_detailsExpanded) {
+                guard->updateDetailsTabsHeight();
+            }
+        });
     }
 }
 
@@ -649,7 +465,7 @@ void RunitServicesPanel::refreshIfLoaded()
 void RunitServicesPanel::buildUi()
 {
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 14);
+    layout->setContentsMargins(12, 10, 12, 10);
     layout->setSpacing(10);
 
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
@@ -670,7 +486,7 @@ void RunitServicesPanel::buildUi()
                        " border-radius: 6px; }")
             .arg(baseBg, borderCol));
     auto *cardLayout = new QHBoxLayout(statusCard);
-    cardLayout->setContentsMargins(14, 10, 14, 10);
+    cardLayout->setContentsMargins(12, 8, 12, 8);
     cardLayout->setSpacing(12);
 
     auto *metaCol = new QVBoxLayout();
@@ -693,7 +509,7 @@ void RunitServicesPanel::buildUi()
     titleFont.setBold(true);
     m_titleLabel->setFont(titleFont);
     pillLayout->addWidget(m_titleLabel, 0, Qt::AlignVCenter);
-    styleServiceTitlePill(m_titlePill, m_titleLabel, m_colors.info);
+    NexoidUi::styleDynamicTitlePill(m_titlePill, m_titleLabel, m_colors.info);
 
     titleRow->addWidget(m_titlePill, 0, Qt::AlignVCenter);
     titleRow->addStretch(1);
@@ -718,7 +534,7 @@ void RunitServicesPanel::buildUi()
         lbl->setFont(pillFont);
         lbl->setAlignment(Qt::AlignCenter);
         lbl->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        styleServiceSummaryPill(lbl, col);
+        NexoidUi::styleSummaryPill(lbl, col);
         return lbl;
     };
 
@@ -746,18 +562,19 @@ void RunitServicesPanel::buildUi()
     m_searchEdit = new QLineEdit(this);
     m_searchEdit->setPlaceholderText(tr("Filter runit services by name, package, command, or description…"));
     m_searchEdit->setClearButtonEnabled(true);
-    addBreezeSearchIconSvc(m_searchEdit);
+    NexoidUi::addBreezeSearchIcon(m_searchEdit);
     connect(m_searchEdit, &QLineEdit::textChanged, this, &RunitServicesPanel::onFilterChanged);
     filterRow->addWidget(m_searchEdit, 1);
 
     m_filterCombo = new QComboBox(this);
+    m_filterCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_filterCombo->addItem(tr("All Services"), QStringLiteral("all"));
     m_filterCombo->addItem(tr("Enabled"), QStringLiteral("enabled"));
     m_filterCombo->addItem(tr("Running"), QStringLiteral("running"));
     m_filterCombo->addItem(tr("Down"), QStringLiteral("down"));
     m_filterCombo->addItem(tr("Disabled"), QStringLiteral("disabled"));
     m_filterCombo->addItem(tr("Warnings & Issues"), QStringLiteral("issues"));
-    m_filterCombo->setMinimumWidth(155);
+    m_filterCombo->setMinimumWidth(140);
     m_filterCombo->setToolTip(tr("Filter services by startup state, live status, or detected issues"));
     connect(m_filterCombo, &QComboBox::currentIndexChanged, this, &RunitServicesPanel::onFilterChanged);
     filterRow->addWidget(m_filterCombo, 0);
@@ -786,12 +603,12 @@ void RunitServicesPanel::buildUi()
     auto *emptyIcon = new QLabel(emptyPage);
     emptyIcon->setAlignment(Qt::AlignCenter);
     emptyIcon->setPixmap(QIcon::fromTheme(QStringLiteral("preferences-system-services"))
-                             .pixmap(QSize(56, 56), devicePixelRatioF()));
+                             .pixmap(QSize(64, 64), devicePixelRatioF()));
     emptyLayout->addWidget(emptyIcon, 0, Qt::AlignHCenter);
 
     m_emptyTitleLabel = new QLabel(tr("No matching runit services"), emptyPage);
     QFont etf = m_emptyTitleLabel->font();
-    etf.setPointSizeF(etf.pointSizeF() + 1.5);
+    etf.setPointSizeF(etf.pointSizeF() + 2.0);
     etf.setWeight(QFont::DemiBold);
     m_emptyTitleLabel->setFont(etf);
     m_emptyTitleLabel->setAlignment(Qt::AlignCenter);
@@ -799,8 +616,17 @@ void RunitServicesPanel::buildUi()
 
     m_emptySubLabel = new QLabel(tr("Adjust your search filter or click Refresh to scan /etc/sv and /var/service."), emptyPage);
     m_emptySubLabel->setAlignment(Qt::AlignCenter);
+    m_emptySubLabel->setWordWrap(true);
+    m_emptySubLabel->setMaximumWidth(560);
+    m_emptySubLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_emptySubLabel->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(mutedCol));
-    emptyLayout->addWidget(m_emptySubLabel, 0, Qt::AlignHCenter);
+
+    auto *emptySubRow = new QHBoxLayout();
+    emptySubRow->setContentsMargins(0, 0, 0, 0);
+    emptySubRow->addStretch(1);
+    emptySubRow->addWidget(m_emptySubLabel, 100);
+    emptySubRow->addStretch(1);
+    emptyLayout->addLayout(emptySubRow);
     emptyLayout->addStretch(1);
     m_stack->addWidget(emptyPage);
 
@@ -816,6 +642,9 @@ void RunitServicesPanel::buildUi()
         tr("Memory"),
         tr("Package"),
     });
+    m_tree->headerItem()->setTextAlignment(kColPid, Qt::AlignRight | Qt::AlignVCenter);
+    m_tree->headerItem()->setTextAlignment(kColUptime, Qt::AlignRight | Qt::AlignVCenter);
+    m_tree->headerItem()->setTextAlignment(kColMemory, Qt::AlignRight | Qt::AlignVCenter);
     m_tree->setRootIsDecorated(false);
     m_tree->setUniformRowHeights(true);
     m_tree->setAlternatingRowColors(false);
@@ -839,8 +668,8 @@ void RunitServicesPanel::buildUi()
     m_tree->setAccessibleName(tr("Void Linux runit services"));
     m_tree->setItemDelegateForColumn(
         kColStartup, new ProtectedStartupDelegate(m_colors.info, m_colors.critical, dark, m_tree));
-    m_tree->setStyleSheet(buildServiceTableCss(
-        QStringLiteral("QTreeWidget#runitServicesTree"), baseBg, borderCol, accent, fgCol, mutedCol, dark));
+    m_tree->setStyleSheet(NexoidUi::buildIntegratedTableStyle(
+        QStringLiteral("QTreeWidget#runitServicesTree"), baseBg, borderCol, accent, fgCol, mutedCol, dark, true, 34));
 
     connect(m_tree, &QTreeWidget::currentItemChanged, this, &RunitServicesPanel::onSelectionChanged);
     connect(m_tree, &QTreeWidget::customContextMenuRequested, this, &RunitServicesPanel::onContextMenuRequested);
@@ -1066,7 +895,7 @@ void RunitServicesPanel::buildUi()
     m_logFilterEdit = new QLineEdit(logsPage);
     m_logFilterEdit->setPlaceholderText(tr("Filter log lines for this service…"));
     m_logFilterEdit->setClearButtonEnabled(true);
-    addBreezeSearchIconSvc(m_logFilterEdit);
+    NexoidUi::addBreezeSearchIcon(m_logFilterEdit);
     connect(m_logFilterEdit, &QLineEdit::textChanged, this, &RunitServicesPanel::onLogFilterChanged);
     logToolbar->addWidget(m_logFilterEdit, 1, Qt::AlignVCenter);
 
@@ -1095,7 +924,7 @@ void RunitServicesPanel::buildUi()
     connect(m_logSaveBtn, &QPushButton::clicked, this, &RunitServicesPanel::onSaveLogsClicked);
     logToolbar->addWidget(m_logSaveBtn, 0, Qt::AlignVCenter);
 
-    const int unifiedLogToolbarH = qMax(m_logFilterEdit->sizeHint().height(), m_logReloadBtn->sizeHint().height());
+    const int unifiedLogToolbarH = qMax(30, qMax(m_logFilterEdit->sizeHint().height(), m_logReloadBtn->sizeHint().height()));
     m_logFilterEdit->setFixedHeight(unifiedLogToolbarH);
     m_logReloadBtn->setFixedHeight(unifiedLogToolbarH);
     m_logSudoBtn->setFixedHeight(unifiedLogToolbarH);
@@ -1109,16 +938,20 @@ void RunitServicesPanel::buildUi()
     m_logView->setLineWrapMode(QTextEdit::NoWrap);
     m_logView->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_logView->document()->setDocumentMargin(4);
-    m_logView->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_logView->setMinimumHeight(34);
+    m_logView->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     m_logView->setStyleSheet(buildServiceTextViewCss(
         QStringLiteral("QTextEdit#runitServiceLogView"), baseBg, borderCol, accent, fgCol));
-    logsLayout->addWidget(m_logView, 0);
+    logsLayout->addWidget(m_logView, 1);
 
-    m_logFooterLabel = new QLabel(logsPage);
-    m_logFooterLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    m_logFooterLabel->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(mutedCol));
+    m_logFooterLabel = new NexoidUi::ElidedLabel(logsPage);
+    m_logFooterLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    {
+        QPalette fp = m_logFooterLabel->palette();
+        fp.setColor(QPalette::WindowText, m_colors.muted);
+        m_logFooterLabel->setPalette(fp);
+    }
     logsLayout->addWidget(m_logFooterLabel, 0);
-    logsLayout->addStretch(1);
 
     m_detailsTabs->addTab(logsPage, tr("Service Logs"));
 
@@ -1132,32 +965,37 @@ void RunitServicesPanel::buildUi()
     footerRow->setContentsMargins(0, 0, 0, 0);
     footerRow->setSpacing(8);
 
-    m_footerCountLabel = new QLabel(this);
+    m_footerCountLabel = new NexoidUi::ElidedLabel(this);
     m_footerCountLabel->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(mutedCol));
     footerRow->addWidget(m_footerCountLabel, 1, Qt::AlignVCenter);
 
     m_startBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("media-playback-start")), tr("Start"), this);
+    m_startBtn->setMinimumHeight(30);
     m_startBtn->setToolTip(tr("Start the selected enabled service (sudo sv up)"));
     connect(m_startBtn, &QPushButton::clicked, this, &RunitServicesPanel::onStartClicked);
     footerRow->addWidget(m_startBtn);
 
     m_restartBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")), tr("Restart"), this);
+    m_restartBtn->setMinimumHeight(30);
     m_restartBtn->setToolTip(tr("Restart the selected enabled service (sudo sv restart)"));
     connect(m_restartBtn, &QPushButton::clicked, this, &RunitServicesPanel::onRestartClicked);
     footerRow->addWidget(m_restartBtn);
 
     m_stopBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("media-playback-stop")), tr("Stop"), this);
+    m_stopBtn->setMinimumHeight(30);
     m_stopBtn->setToolTip(tr("Stop the selected running service (sudo sv down)"));
     connect(m_stopBtn, &QPushButton::clicked, this, &RunitServicesPanel::onStopClicked);
     footerRow->addWidget(m_stopBtn);
 
     m_enableBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")), tr("Enable"), this);
+    m_enableBtn->setMinimumHeight(30);
     m_enableBtn->setToolTip(tr("Link the selected service into /var/service so runit supervises and starts it at boot"));
     connect(m_enableBtn, &QPushButton::clicked, this, &RunitServicesPanel::onEnableClicked);
     footerRow->addWidget(m_enableBtn);
 
     m_disableBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Disable"), this);
     m_disableBtn->setObjectName(QStringLiteral("runitDisableBtn"));
+    m_disableBtn->setMinimumHeight(30);
     m_disableBtn->setToolTip(tr("Remove the service symlink from /var/service (stops supervision and disables boot start)"));
     m_disableBtn->setStyleSheet(buildRedActionButtonCss(QStringLiteral("runitDisableBtn"), m_colors.critical, dark));
     connect(m_disableBtn, &QPushButton::clicked, this, &RunitServicesPanel::onDisableClicked);
@@ -1187,6 +1025,7 @@ void RunitServicesPanel::retranslateUi()
         m_filterCombo->setItemText(4, tr("Disabled"));
         m_filterCombo->setItemText(5, tr("Warnings & Issues"));
         m_filterCombo->setToolTip(tr("Filter services by startup state, live status, or detected issues"));
+        m_filterCombo->updateGeometry();
     }
     if (m_refreshBtn) {
         m_refreshBtn->setText(tr("Refresh"));
@@ -1212,6 +1051,9 @@ void RunitServicesPanel::retranslateUi()
             tr("Memory"),
             tr("Package"),
         });
+        m_tree->headerItem()->setTextAlignment(kColPid, Qt::AlignRight | Qt::AlignVCenter);
+        m_tree->headerItem()->setTextAlignment(kColUptime, Qt::AlignRight | Qt::AlignVCenter);
+        m_tree->headerItem()->setTextAlignment(kColMemory, Qt::AlignRight | Qt::AlignVCenter);
         m_tree->setAccessibleName(tr("Void Linux runit services"));
     }
     if (m_detailsToggleText) {
@@ -1288,6 +1130,9 @@ void RunitServicesPanel::retranslateUi()
     updateStatusSummary();
     updateActionButtons();
     updateDetailsPanel();
+    if (!m_currentLogServiceName.isEmpty()) {
+        renderServiceLogs();
+    }
 }
 
 void RunitServicesPanel::setBusy(bool busy)
@@ -1314,7 +1159,7 @@ void RunitServicesPanel::startScan(bool resolveXbpsOwners)
 
     if (m_titleLabel) {
         m_titleLabel->setText(tr("Scanning runit services…"));
-        styleServiceTitlePill(m_titlePill, m_titleLabel, m_colors.info);
+        NexoidUi::styleDynamicTitlePill(m_titlePill, m_titleLabel, m_colors.info);
     }
     if (m_services.isEmpty() || resolveXbpsOwners) {
         m_emittedLoading = true;
@@ -1577,25 +1422,26 @@ void RunitServicesPanel::updateStatusSummary()
         m_pillAlerts->setVisible(totalAlerts > 0);
         if (totalAlerts > 0) {
             m_pillAlerts->setText(totalAlerts == 1 ? tr("1 alert") : tr("%1 alerts").arg(totalAlerts));
-            styleServiceSummaryPill(m_pillAlerts, criticals > 0 ? m_colors.critical : m_colors.brandAccent);
+            NexoidUi::styleSummaryPill(m_pillAlerts, criticals > 0 ? m_colors.critical : m_colors.brandAccent);
         }
     }
+    emit alertsCountChanged(totalAlerts);
 
     if (!m_titleLabel || !m_titlePill) {
         return;
     }
     if (m_services.isEmpty()) {
         m_titleLabel->setText(tr("runit Services"));
-        styleServiceTitlePill(m_titlePill, m_titleLabel, m_colors.info);
+        NexoidUi::styleDynamicTitlePill(m_titlePill, m_titleLabel, m_colors.info);
     } else if (criticals > 0) {
         m_titleLabel->setText(tr("runit Services · %1 critical").arg(criticals));
-        styleServiceTitlePill(m_titlePill, m_titleLabel, m_colors.critical);
+        NexoidUi::styleDynamicTitlePill(m_titlePill, m_titleLabel, m_colors.critical);
     } else if (warnings > 0) {
         m_titleLabel->setText(tr("runit Services · %1 warning(s)").arg(warnings));
-        styleServiceTitlePill(m_titlePill, m_titleLabel, m_colors.brandAccent);
+        NexoidUi::styleDynamicTitlePill(m_titlePill, m_titleLabel, m_colors.brandAccent);
     } else {
         m_titleLabel->setText(tr("Active services: %1").arg(running));
-        styleServiceTitlePill(m_titlePill, m_titleLabel, m_colors.positive);
+        NexoidUi::styleDynamicTitlePill(m_titlePill, m_titleLabel, m_colors.positive);
     }
 }
 
@@ -1866,40 +1712,45 @@ void RunitServicesPanel::updateDetailsTabsHeight()
     if (!m_detailsTabs) {
         return;
     }
-    const int tabH = m_detailsTabs->tabBar() ? m_detailsTabs->tabBar()->sizeHint().height() : 30;
+    const QTabBar *tb = m_detailsTabs->tabBar();
+    const int tabH = tb ? qMax(tb->height(), tb->sizeHint().height()) : 32;
+    const QMargins tabMargins = m_detailsTabs->contentsMargins();
+    const int paneFrameH = tabMargins.top() + tabMargins.bottom() + 4;
     const int rawW = m_detailsTabs->width() > 200 ? m_detailsTabs->width() : (width() > 200 ? width() - 56 : 960);
 
     if (m_detailsTabs->currentIndex() == 1) {
         const int logAvailW = qMax(240, rawW - 38);
-        int desiredLogH = 30;
+        int desiredLogH = 34;
         if (m_logView && m_logView->document()) {
             const QFontMetrics fm(m_logView->font());
             const qreal docMargin = m_logView->document()->documentMargin();
-            const int verticalChrome = static_cast<int>(std::ceil(docMargin * 2.0)) + 6; // 2*docMargin + 4 padding + 2 border
+            const int verticalChrome = static_cast<int>(std::ceil(docMargin * 2.0)) + 8; // 2*docMargin + 4 padding + 2 border + 2 slack
             const bool wrapped = (m_logView->lineWrapMode() == QTextEdit::WidgetWidth);
             if (wrapped) {
                 m_logView->document()->setTextWidth(logAvailW);
                 const int docH = static_cast<int>(std::ceil(m_logView->document()->size().height()));
-                desiredLogH = docH + 6;
+                desiredLogH = docH + 8;
             } else {
                 const int lineCount = qMax(1, m_logView->document()->blockCount());
                 int maxLinePx = 0;
                 for (QTextBlock blk = m_logView->document()->begin(); blk.isValid(); blk = blk.next()) {
                     maxLinePx = qMax(maxLinePx, fm.horizontalAdvance(blk.text()));
                 }
-                const int hScrollExtra = (maxLinePx + static_cast<int>(docMargin * 2) > logAvailW) ? 12 : 0;
+                const int hScrollExtra = (maxLinePx + static_cast<int>(docMargin * 2) > logAvailW) ? 9 : 0;
                 const int textH = (lineCount - 1) * fm.lineSpacing() + fm.height();
                 desiredLogH = textH + verticalChrome + hScrollExtra;
             }
         }
-        const int maxLogH = qBound(180, static_cast<int>(height() * 0.38), 320);
-        const int logViewH = qBound(28, desiredLogH, maxLogH);
-        if (m_logView) {
-            m_logView->setFixedHeight(logViewH);
+        const int maxLogH = qBound(160, static_cast<int>(height() * 0.36), 300);
+        const int logViewH = qBound(34, desiredLogH, maxLogH);
+        const int toolbarH = m_logFilterEdit
+            ? qMax(30, qMax(m_logFilterEdit->height(), m_logFilterEdit->sizeHint().height()))
+            : 30;
+        const int footerH = m_logFooterLabel ? qMax(18, m_logFooterLabel->sizeHint().height()) : 18;
+        int totalH = tabH + paneFrameH + 20 + toolbarH + 7 + logViewH + 7 + footerH;
+        if (height() > 360) {
+            totalH = qMin(totalH, qMax(180, height() - 290));
         }
-        const int toolbarH = m_logFilterEdit ? qMax(28, m_logFilterEdit->minimumHeight()) : 30;
-        const int footerH = m_logFooterLabel ? qMax(16, m_logFooterLabel->sizeHint().height()) : 18;
-        const int totalH = tabH + 20 + toolbarH + 7 + logViewH + 7 + footerH + 4;
         m_detailsTabs->setFixedHeight(totalH);
         return;
     }
@@ -1933,10 +1784,25 @@ void RunitServicesPanel::updateDetailsTabsHeight()
         const int ih = m_detailIssuesLabel->heightForWidth(availW);
         contentH += 6 + (ih > 0 ? ih : m_detailIssuesLabel->sizeHint().height());
     }
-    const int btnH = m_openFolderBtn ? m_openFolderBtn->sizeHint().height() : 30;
+    const int btnH = m_openFolderBtn ? qMax(30, m_openFolderBtn->sizeHint().height()) : 30;
     contentH += 8 + btnH; // 6 px layout spacing + 2 px toolbar top margin + button row
 
-    m_detailsTabs->setFixedHeight(qBound(120, tabH + contentH + 8, 360));
+    m_detailsTabs->setFixedHeight(qBound(120, tabH + paneFrameH + contentH + 6, 420));
+}
+
+void RunitServicesPanel::collapseDetails()
+{
+    if (!m_detailsExpanded) {
+        return;
+    }
+    m_detailsExpanded = false;
+    if (m_detailsBody) {
+        m_detailsBody->setVisible(false);
+    }
+    setArrowIcon(m_detailsToggleIcon, false);
+    if (m_detailsToggleText) {
+        m_detailsToggleText->setText(tr("View details"));
+    }
 }
 
 void RunitServicesPanel::onDetailsToggleClicked()
@@ -1951,6 +1817,12 @@ void RunitServicesPanel::onDetailsToggleClicked()
     }
     if (m_detailsExpanded) {
         updateDetailsPanel();
+        QPointer<RunitServicesPanel> guard(this);
+        QTimer::singleShot(0, this, [guard]() {
+            if (guard && guard->m_detailsExpanded) {
+                guard->updateDetailsTabsHeight();
+            }
+        });
     }
 }
 
@@ -2034,9 +1906,11 @@ void RunitServicesPanel::renderServiceLogs()
                                     ? tr("No recent log entries found.")
                                     : m_currentLogError);
         if (m_logFooterLabel) {
-            m_logFooterLabel->setText(m_currentLogSource.isEmpty()
-                                          ? tr("No log source available")
-                                          : tr("Source: %1").arg(m_currentLogSource));
+            const QString footerText = m_currentLogSource.isEmpty()
+                ? tr("No log source available")
+                : tr("Source: %1").arg(m_currentLogSource);
+            m_logFooterLabel->setText(footerText);
+            m_logFooterLabel->setToolTip(footerText);
         }
         if (m_logSaveBtn) {
             m_logSaveBtn->setEnabled(false);
@@ -2055,21 +1929,28 @@ void RunitServicesPanel::renderServiceLogs()
 
     m_logView->setUpdatesEnabled(false);
     m_logView->setPlainText(filtered.join(QLatin1Char('\n')));
-    if (QScrollBar *sb = m_logView->verticalScrollBar()) {
-        sb->setValue(sb->maximum());
-    }
     m_logView->setUpdatesEnabled(true);
 
     if (m_logSaveBtn) {
         m_logSaveBtn->setEnabled(!filtered.isEmpty());
     }
     if (m_logFooterLabel) {
-        m_logFooterLabel->setText(tr("Showing %1 of %2 log lines · Source: %3")
-                                      .arg(filtered.size())
-                                      .arg(m_currentLogLines.size())
-                                      .arg(m_currentLogSource));
+        const QString footerText = tr("Showing %1 of %2 log lines · Source: %3")
+                                       .arg(filtered.size())
+                                       .arg(m_currentLogLines.size())
+                                       .arg(m_currentLogSource);
+        m_logFooterLabel->setText(footerText);
+        m_logFooterLabel->setToolTip(footerText);
     }
     updateDetailsTabsHeight();
+    QPointer<RunitServicesPanel> guard(this);
+    QTimer::singleShot(0, this, [guard]() {
+        if (guard && guard->m_logView) {
+            if (QScrollBar *sb = guard->m_logView->verticalScrollBar()) {
+                sb->setValue(sb->maximum());
+            }
+        }
+    });
 }
 
 bool RunitServicesPanel::confirmActionDialog(RunitAction action,
@@ -2086,7 +1967,7 @@ bool RunitServicesPanel::confirmActionDialog(RunitAction action,
     }
 
     QDialog dialog(window() ? window() : this);
-    configureFixedDialogChromeSvc(dialog);
+    NexoidUi::configureFixedDialogChrome(dialog);
     dialog.setModal(true);
     dialog.setWindowIcon(window() ? window()->windowIcon() : windowIcon());
     dialog.setWindowTitle(tr("%1 Service — %2").arg(RunitServiceEngine::actionDisplayName(action), svc.name));
@@ -2100,7 +1981,7 @@ bool RunitServicesPanel::confirmActionDialog(RunitAction action,
     constexpr int kContentW = kDlgWidth - 28;
 
     auto *outer = new QVBoxLayout(&dialog);
-    outer->setContentsMargins(14, 14, 14, 14);
+    outer->setContentsMargins(14, 12, 14, 12);
     outer->setSpacing(10);
 
     const bool isDestructive = (action == RunitAction::Disable
@@ -2132,14 +2013,16 @@ bool RunitServicesPanel::confirmActionDialog(RunitAction action,
     tf.setPointSizeF(tf.pointSizeF() + 1.5);
     tf.setBold(true);
     titleLbl->setFont(tf);
-    fixWrappedLabelHeightSvc(titleLbl, kContentW - 50);
+    const QColor titleColAccent = (isDestructive || svc.isProtected) ? m_colors.critical : m_colors.info;
+    titleLbl->setStyleSheet(QStringLiteral("QLabel { color: %1; background: transparent; }").arg(titleColAccent.name()));
+    NexoidUi::fixWrappedLabelHeight(titleLbl, kContentW - 50);
     titleCol->addWidget(titleLbl, 0, Qt::AlignLeft);
 
     auto *subLbl = new QLabel(
         svc.description.isEmpty() ? svc.svPath : svc.description,
         &dialog);
     subLbl->setStyleSheet(QStringLiteral("QLabel { color: %1; background: transparent; }").arg(mutedCol));
-    fixWrappedLabelHeightSvc(subLbl, kContentW - 50);
+    NexoidUi::fixWrappedLabelHeight(subLbl, kContentW - 50);
     titleCol->addWidget(subLbl, 0, Qt::AlignLeft);
 
     headerRow->addLayout(titleCol);
@@ -2153,7 +2036,7 @@ bool RunitServicesPanel::confirmActionDialog(RunitAction action,
         QStringLiteral("QFrame#svcCmdPreviewCard {"
                        " background-color: %1;"
                        " border: 1px solid %2;"
-                       " border-radius: 5px; }")
+                       " border-radius: 6px; }")
             .arg(baseBg, borderCol));
     auto *cmdLayout = new QVBoxLayout(cmdCard);
     cmdLayout->setContentsMargins(10, 8, 10, 8);
@@ -2168,7 +2051,7 @@ bool RunitServicesPanel::confirmActionDialog(RunitAction action,
     cmdText->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     cmdText->setTextInteractionFlags(Qt::TextSelectableByMouse);
     cmdText->setStyleSheet(QStringLiteral("QLabel { background: transparent; }"));
-    fixWrappedLabelHeightSvc(cmdText, kContentW - 22);
+    NexoidUi::fixWrappedLabelHeight(cmdText, kContentW - 22);
     cmdLayout->addWidget(cmdText);
 
     outer->addWidget(cmdCard);
@@ -2183,7 +2066,7 @@ bool RunitServicesPanel::confirmActionDialog(RunitAction action,
         QFont pf = protLbl->font();
         pf.setBold(true);
         protLbl->setFont(pf);
-        fixWrappedLabelHeightSvc(protLbl, kContentW);
+        NexoidUi::fixWrappedLabelHeight(protLbl, kContentW);
         outer->addWidget(protLbl);
     }
 
@@ -2193,7 +2076,7 @@ bool RunitServicesPanel::confirmActionDialog(RunitAction action,
             &dialog);
         const QColor col = (w.severity == RunitIssueSeverity::Critical) ? m_colors.critical : m_colors.brandAccent;
         wLbl->setStyleSheet(QStringLiteral("QLabel { color: %1; background: transparent; }").arg(col.name()));
-        fixWrappedLabelHeightSvc(wLbl, kContentW);
+        NexoidUi::fixWrappedLabelHeight(wLbl, kContentW);
         outer->addWidget(wLbl);
     }
 
@@ -2204,6 +2087,8 @@ bool RunitServicesPanel::confirmActionDialog(RunitAction action,
     btnRow->addStretch(1);
 
     auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
+    cancelBtn->setIconSize(QSize(16, 16));
+    cancelBtn->setMinimumHeight(30);
     connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
     btnRow->addWidget(cancelBtn);
 
@@ -2211,6 +2096,8 @@ bool RunitServicesPanel::confirmActionDialog(RunitAction action,
         QIcon::fromTheme(isDestructive ? QStringLiteral("edit-delete") : QStringLiteral("dialog-ok-apply")),
         RunitServiceEngine::actionDisplayName(action),
         &dialog);
+    okBtn->setIconSize(QSize(16, 16));
+    okBtn->setMinimumHeight(30);
     if (isDestructive || svc.isProtected) {
         okBtn->setObjectName(QStringLiteral("runitConfirmDangerBtn"));
         okBtn->setStyleSheet(buildRedActionButtonCss(QStringLiteral("runitConfirmDangerBtn"), m_colors.critical, dark));

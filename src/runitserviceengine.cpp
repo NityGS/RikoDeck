@@ -207,7 +207,7 @@ SubprocessResult runPrivilegedCommand(const QString &program,
         const QString sudoPath = QStandardPaths::findExecutable(QStringLiteral("sudo"));
         if (sudoPath.isEmpty()) {
             res.notFound = true;
-            res.stdErr = QStringLiteral("sudo executable was not found in PATH.");
+            res.stdErr = QCoreApplication::translate("RunitServiceEngine", "sudo executable was not found in PATH.");
             return res;
         }
         actualProg = sudoPath;
@@ -221,7 +221,7 @@ SubprocessResult runPrivilegedCommand(const QString &program,
         const QString resolved = QStandardPaths::findExecutable(actualProg);
         if (resolved.isEmpty()) {
             res.notFound = true;
-            res.stdErr = QStringLiteral("Command not found: ") + program;
+            res.stdErr = QCoreApplication::translate("RunitServiceEngine", "Command not found: %1").arg(program);
             return res;
         }
         actualProg = resolved;

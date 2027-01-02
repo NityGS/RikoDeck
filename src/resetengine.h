@@ -52,7 +52,8 @@ public:
         const QString &cacheBase = QString(),
         const QString &stateBase = QString(),
         const QString &homeDir = QString(),
-        const QString &appImageRootDir = QString());
+        const QString &appImageRootDir = QString(),
+        bool includeTranslationsDb = true);
 
     static NexoidFactoryResetReport executeNexoidFactoryReset(
         const QVector<NexoidResetTarget> &targets,

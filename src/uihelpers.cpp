@@ -33,6 +33,8 @@
 #include <QSet>
 #include <QShowEvent>
 #include <QStyle>
+#include <QStyleOption>
+#include <QStyleOptionButton>
 #include <QTemporaryFile>
 #include <QTimer>
 #include <QToolButton>
@@ -168,21 +170,78 @@ void addBreezeSearchIcon(QLineEdit *edit)
 
 void styleDynamicTitlePill(QFrame *pill, QLabel *label, const QColor &col)
 {
+    const quint32 rgba = static_cast<quint32>(col.rgba());
     if (pill) {
-        pill->setStyleSheet(
-            QStringLiteral("QFrame#%1 {"
-                           " background-color: rgba(%2, %3, %4, 38);"
-                           " border: 1px solid rgba(%2, %3, %4, 145);"
-                           " border-radius: 5px; }")
-                .arg(pill->objectName())
-                .arg(col.red())
-                .arg(col.green())
-                .arg(col.blue()));
+        const QVariant prev = pill->property("_nexoidPillRgba");
+        if (!prev.isValid() || prev.toUInt() != rgba) {
+            pill->setProperty("_nexoidPillRgba", rgba);
+            pill->setStyleSheet(
+                QStringLiteral("QFrame#%1 {"
+                               " background-color: rgba(%2, %3, %4, 38);"
+                               " border: 1px solid rgba(%2, %3, %4, 145);"
+                               " border-radius: 5px; }")
+                    .arg(pill->objectName())
+                    .arg(col.red())
+                    .arg(col.green())
+                    .arg(col.blue()));
+        }
     }
     if (label) {
-        label->setStyleSheet(
-            QStringLiteral("color: %1; background: transparent;").arg(col.name()));
+        const QVariant prev = label->property("_nexoidPillRgba");
+        if (!prev.isValid() || prev.toUInt() != rgba) {
+            label->setProperty("_nexoidPillRgba", rgba);
+            label->setStyleSheet(
+                QStringLiteral("color: %1; background: transparent;").arg(col.name()));
+        }
     }
+}
+
+void styleSummaryPill(QLabel *label, const QColor &col)
+{
+    if (!label) {
+        return;
+    }
+    const quint32 rgba = static_cast<quint32>(col.rgba());
+    const QVariant prev = label->property("_nexoidPillRgba");
+    if (prev.isValid() && prev.toUInt() == rgba) {
+        return;
+    }
+    label->setProperty("_nexoidPillRgba", rgba);
+    label->setStyleSheet(
+        QStringLiteral("QLabel {"
+                       " background-color: rgba(%1, %2, %3, 38);"
+                       " color: %4;"
+                       " border: 1px solid rgba(%1, %2, %3, 145);"
+                       " padding: 2px 8px;"
+                       " border-radius: 5px; }")
+            .arg(col.red())
+            .arg(col.green())
+            .arg(col.blue())
+            .arg(col.name()));
+}
+
+QFont brandWordmarkFont(qreal scaleFactor)
+{
+    static QString soraFamily;
+    if (soraFamily.isEmpty()) {
+        const int fontId = QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/Sora-Bold.ttf"));
+        if (fontId >= 0) {
+            const QStringList families = QFontDatabase::applicationFontFamilies(fontId);
+            if (!families.isEmpty()) {
+                soraFamily = families.first();
+            }
+        }
+    }
+    QFont font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    const qreal basePt = font.pointSizeF() > 0 ? font.pointSizeF() : 9.5;
+    if (!soraFamily.isEmpty()) {
+        font.setFamily(soraFamily);
+    }
+    font.setBold(true);
+    font.setWeight(QFont::Bold);
+    font.setPointSizeF(basePt * scaleFactor);
+    font.setLetterSpacing(QFont::AbsoluteSpacing, 0.2);
+    return font;
 }
 
 QString buildBreezeScrollbarCss(const QString &prefix,
@@ -194,10 +253,10 @@ QString buildBreezeScrollbarCss(const QString &prefix,
     const QString sp = prefix.isEmpty() ? QString() : (prefix + QLatin1Char(' '));
     QString css = QStringLiteral(
                       "%1QScrollBar:vertical {"
-                      "  background: transparent; width: 12px; margin: 0px; padding: %7px 3px %7px 3px; border: none;"
+                      "  background: transparent; width: 9px; margin: 0px; padding: %7px 2px %7px 2px; border: none;"
                       "}"
                       "%1QScrollBar::handle:vertical {"
-                      "  background: rgba(%2, %3, %4, 175); min-height: %6px; border-radius: 3px;"
+                      "  background: rgba(%2, %3, %4, 175); min-height: %6px; border-radius: 2px;"
                       "}"
                       "%1QScrollBar::handle:vertical:hover,"
                       "%1QScrollBar::handle:vertical:pressed {"
@@ -219,10 +278,10 @@ QString buildBreezeScrollbarCss(const QString &prefix,
     if (includeHorizontal) {
         css += QStringLiteral(
                    "%1QScrollBar:horizontal {"
-                   "  background: transparent; height: 12px; margin: 0px; padding: 3px %7px 3px %7px; border: none;"
+                   "  background: transparent; height: 9px; margin: 0px; padding: 2px %7px 2px %7px; border: none;"
                    "}"
                    "%1QScrollBar::handle:horizontal {"
-                   "  background: rgba(%2, %3, %4, 175); min-width: %6px; border-radius: 3px;"
+                   "  background: rgba(%2, %3, %4, 175); min-width: %6px; border-radius: 2px;"
                    "}"
                    "%1QScrollBar::handle:horizontal:hover,"
                    "%1QScrollBar::handle:horizontal:pressed {"
@@ -250,7 +309,7 @@ QString buildTransparentScrollAreaCss(const QString &objectName, const QColor &a
     return QStringLiteral("QScrollArea#%1 { background: transparent; border: none; }"
                           "QScrollArea#%1 > QWidget > QWidget { background: transparent; }")
                .arg(objectName)
-        + buildBreezeScrollbarCss(QString(), accent, false, 28, 4);
+        + buildBreezeScrollbarCss(QString(), accent, false, 22, 3);
 }
 
 QString buildIntegratedTableStyle(const QString &selector,
@@ -259,11 +318,16 @@ QString buildIntegratedTableStyle(const QString &selector,
                                   const QColor &accent,
                                   const QString &fgCol,
                                   const QString &mutedCol,
-                                  bool dark)
+                                  bool dark,
+                                  bool includeHorizontalScrollbar,
+                                  int itemHeightPx)
 {
     const QString headerLine = dark
         ? QStringLiteral("rgba(255, 255, 255, 24)")
         : QStringLiteral("rgba(0, 0, 0, 24)");
+    const QString itemHeightRule = itemHeightPx > 0
+        ? QStringLiteral("  height: %1px;\n").arg(itemHeightPx)
+        : QString();
     return QStringLiteral(
                "%1 {"
                "  background-color: %2;"
@@ -276,6 +340,9 @@ QString buildIntegratedTableStyle(const QString &selector,
                "}"
                "%1:focus {"
                "  border: 1px solid %3;"
+               "}"
+               "%1::corner {"
+               "  background: transparent;"
                "}"
                "%1 QHeaderView {"
                "  background: transparent;"
@@ -291,15 +358,72 @@ QString buildIntegratedTableStyle(const QString &selector,
                "  padding: 4px 10px 7px 10px;"
                "}"
                "%1::item {"
-               "  height: 34px;"
+               "%10"
                "  padding: 2px 6px;"
                "}")
                .arg(selector, baseBg, borderCol)
                .arg(accent.red())
                .arg(accent.green())
                .arg(accent.blue())
-               .arg(fgCol, mutedCol, headerLine)
-        + buildBreezeScrollbarCss(selector, accent, false, 32, 4);
+               .arg(fgCol, mutedCol, headerLine, itemHeightRule)
+        + buildBreezeScrollbarCss(selector, accent, includeHorizontalScrollbar, 26, 3);
+}
+
+ElidedLabel::ElidedLabel(QWidget *parent)
+    : QLabel(parent)
+{
+    setMinimumWidth(0);
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+}
+
+QSize ElidedLabel::minimumSizeHint() const
+{
+    QSize s = QLabel::minimumSizeHint();
+    s.setWidth(0);
+    return s;
+}
+
+void ElidedLabel::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    const QRect cr = contentsRect();
+    if (cr.width() <= 0 || cr.height() <= 0) {
+        return;
+    }
+    QStyleOption opt;
+    opt.initFrom(this);
+    const QString elided = fontMetrics().elidedText(text(), Qt::ElideRight, cr.width());
+    style()->drawItemText(&painter,
+                          cr,
+                          alignment() | Qt::TextSingleLine,
+                          opt.palette,
+                          isEnabled(),
+                          elided,
+                          foregroundRole());
+}
+
+void CenteredIconPushButton::paintEvent(QPaintEvent *)
+{
+    QStyleOptionButton opt;
+    initStyleOption(&opt);
+    opt.icon = QIcon();
+    opt.text.clear();
+
+    QPainter painter(this);
+    style()->drawControl(QStyle::CE_PushButtonBevel, &opt, &painter, this);
+
+    const QIcon ic = icon();
+    if (!ic.isNull()) {
+        const QSize sz = iconSize().isValid() ? iconSize() : QSize(16, 16);
+        const QIcon::Mode mode = !isEnabled()
+            ? QIcon::Disabled
+            : ((opt.state & QStyle::State_MouseOver) ? QIcon::Active : QIcon::Normal);
+        const QIcon::State state = isChecked() ? QIcon::On : QIcon::Off;
+        const QPixmap pm = ic.pixmap(sz, devicePixelRatioF(), mode, state);
+        const int x = (width() - sz.width()) / 2;
+        const int y = (height() - sz.height()) / 2;
+        painter.drawPixmap(QRect(x, y, sz.width(), sz.height()), pm);
+    }
 }
 
 CollapsibleHeaderButton::CollapsibleHeaderButton(const QColor &normalColor,
@@ -338,12 +462,15 @@ CollapsibleHeaderButton::CollapsibleHeaderButton(const QColor &normalColor,
 
     row->addSpacing(12);
 
-    m_summaryLabel = new QLabel(this);
+    m_summaryLabel = new ElidedLabel(this);
     QFont sf = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
     m_summaryLabel->setFont(sf);
     m_summaryLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    m_summaryLabel->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;").arg(mutedColor.name()));
+    {
+        QPalette sp = m_summaryLabel->palette();
+        sp.setColor(QPalette::WindowText, mutedColor);
+        m_summaryLabel->setPalette(sp);
+    }
     row->addWidget(m_summaryLabel, 1, Qt::AlignVCenter);
 }
 
@@ -414,6 +541,9 @@ QSize FlowLayout::sizeHint() const
 {
     QSize size;
     for (const QLayoutItem *item : m_items) {
+        if (item->isEmpty()) {
+            continue;
+        }
         size = size.expandedTo(item->sizeHint());
     }
     const QMargins m = contentsMargins();
@@ -430,8 +560,13 @@ int FlowLayout::doLayout(const QRect &rect, bool testOnly) const
     int x = effective.x();
     int y = effective.y();
     int lineHeight = 0;
+    bool anyVisible = false;
 
     for (QLayoutItem *item : m_items) {
+        if (item->isEmpty()) {
+            continue;
+        }
+        anyVisible = true;
         const QSize hint = item->sizeHint();
         int nextX = x + hint.width() + m_hSpace;
         if (nextX - m_hSpace > effective.right() && lineHeight > 0) {
@@ -445,6 +580,9 @@ int FlowLayout::doLayout(const QRect &rect, bool testOnly) const
         }
         x = nextX;
         lineHeight = qMax(lineHeight, hint.height());
+    }
+    if (!anyVisible) {
+        return m.top() + m.bottom();
     }
     return y + lineHeight - rect.y() + m.bottom();
 }
@@ -501,7 +639,6 @@ KdeCategoryPickerWidget::KdeCategoryPickerWidget(const QColor &normalColor,
     , m_normalColor(normalColor)
     , m_accentColor(accentColor)
     , m_mutedColor(mutedColor)
-    , m_borderCol(borderCol)
     , m_dark(dark)
 {
     setStyleSheet(QStringLiteral("background: transparent;"));
@@ -811,6 +948,8 @@ ConfirmDialog::ConfirmDialog(QWidget *parent)
 void fixWrappedLabelHeight(QLabel *label, int width)
 {
     label->setWordWrap(true);
+    label->setMinimumHeight(0);
+    label->setMaximumHeight(QWIDGETSIZE_MAX);
     label->setFixedWidth(width);
     label->ensurePolished();
     const int h = label->heightForWidth(width);
@@ -927,6 +1066,17 @@ void fitDialogToContent(QDialog &dialog, int width)
     if (!layout) {
         return;
     }
+    // Clear previous fixed vertical constraints and invalidate nested layouts so
+    // live language switches (e.g., Spanish -> shorter English) shrink cleanly.
+    dialog.setMinimumHeight(0);
+    dialog.setMaximumHeight(QWIDGETSIZE_MAX);
+    for (QWidget *child : children) {
+        if (QLayout *childLayout = child->layout()) {
+            childLayout->invalidate();
+        }
+        child->updateGeometry();
+    }
+    layout->invalidate();
     layout->activate();
     int height = layout->totalSizeHint().height();
     if (layout->hasHeightForWidth()) {
@@ -939,6 +1089,10 @@ void fitDialogToContent(QDialog &dialog, int width)
         height = layout->totalSizeHint().height();
     }
     height = qMax(height, layout->totalMinimumSize().height());
+    if (const QScreen *scr = dialog.screen()) {
+        const int maxHeight = qMax(300, static_cast<int>(scr->availableGeometry().height() * 0.90));
+        height = qMin(height, maxHeight);
+    }
     dialog.setFixedSize(width, height);
 }
 
@@ -1008,8 +1162,7 @@ void AppListDelegate::paint(QPainter *painter,
     const bool isRunning = index.data(kAppRunningRole).toBool();
     const bool isSensitive = index.data(kAppSensitiveRole).toBool();
     const bool isDangerous = index.data(kAppDangerousRole).toBool();
-    const int rightReserve = (isRunning && isDangerous) ? 28 : ((isRunning || isSensitive || isDangerous) ? 16 : 0);
-    const int textWidth = qMax(10, r.right() - rightReserve - textLeft);
+    const int dotReserve = (isRunning && isDangerous) ? 28 : ((isRunning || isSensitive || isDangerous) ? 16 : 0);
 
     QFont titleFont = opt.font;
     titleFont.setWeight(QFont::DemiBold);
@@ -1019,8 +1172,11 @@ void AppListDelegate::paint(QPainter *painter,
     const QFontMetrics titleFm(titleFont);
     const QFontMetrics subFm(subFont);
 
-    const QString title = titleFm.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, textWidth);
-    const QString subtitle = subFm.elidedText(index.data(kAppSubtitleRole).toString(), Qt::ElideRight, textWidth);
+    const int titleWidth = qMax(10, r.right() - dotReserve - textLeft);
+    const int subWidth = titleWidth;
+
+    const QString title = titleFm.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, titleWidth);
+    const QString subtitle = subFm.elidedText(index.data(kAppSubtitleRole).toString(), Qt::ElideRight, subWidth);
 
     const bool selected = opt.state & QStyle::State_Selected;
     const QColor titleCol = selected
@@ -1036,13 +1192,14 @@ void AppListDelegate::paint(QPainter *painter,
 
     painter->setFont(titleFont);
     painter->setPen(titleCol);
-    painter->drawText(QRect(textLeft, y0, textWidth, titleFm.height()),
+    painter->drawText(QRect(textLeft, y0, titleWidth, titleFm.height()),
                       Qt::AlignLeft | Qt::AlignVCenter,
                       title);
 
     painter->setFont(subFont);
     painter->setPen(subCol);
-    painter->drawText(QRect(textLeft, y0 + titleFm.height() + 3, textWidth, subFm.height()),
+    const int subY = y0 + titleFm.height() + 3;
+    painter->drawText(QRect(textLeft, subY, subWidth, subFm.height()),
                       Qt::AlignLeft | Qt::AlignVCenter,
                       subtitle);
 
@@ -1163,7 +1320,7 @@ LoadingOverlay::LoadingOverlay(QWidget *host)
     : QDialog(host, Qt::Dialog | Qt::FramelessWindowHint)
     , m_host(host)
 {
-    setWindowModality(Qt::WindowModal);
+    setWindowModality(Qt::NonModal);
     setAttribute(Qt::WA_TranslucentBackground, true);
     setSizeGripEnabled(false);
     setFocusPolicy(Qt::NoFocus);
@@ -1213,13 +1370,16 @@ void LoadingOverlay::startLoading(const QString &title, const QString &subtitle)
 
 void LoadingOverlay::presentIfReady()
 {
-    if (!m_loading || !m_host || !m_host->isVisible()) {
+    if (!m_loading || !m_host || !m_host->isVisible() || m_host->isMinimized()) {
         return;
     }
     if (QWidget *activeModal = QApplication::activeModalWidget()) {
         if (activeModal != this) {
             return;
         }
+    }
+    if (windowModality() != Qt::WindowModal) {
+        setWindowModality(Qt::WindowModal);
     }
     updateCardGeometry();
     show();
@@ -1230,11 +1390,18 @@ void LoadingOverlay::presentIfReady()
 void LoadingOverlay::stopLoading(bool immediate)
 {
     Q_UNUSED(immediate);
+    const bool wasActive = isActiveWindow();
     m_loading = false;
     m_presentScheduled = false;
     unregisterTick();
     if (!isHidden()) {
         hide();
+    }
+    if (windowModality() != Qt::NonModal) {
+        setWindowModality(Qt::NonModal);
+    }
+    if (wasActive && m_host && m_host->isVisible() && !m_host->isMinimized()) {
+        m_host->activateWindow();
     }
 }
 
@@ -1306,9 +1473,13 @@ void LoadingOverlay::updateCardGeometry()
 
     const int totalW = m_cardW + kLoadingShadowMargin * 2;
     const int totalH = m_cardH + kLoadingShadowMargin * 2;
-    setFixedSize(totalW, totalH);
+    if (minimumWidth() != totalW || maximumWidth() != totalW
+        || minimumHeight() != totalH || maximumHeight() != totalH) {
+        setFixedSize(totalW, totalH);
+    }
 
-    if (m_host && m_host->isVisible()) {
+    if (m_host && m_host->isVisible()
+        && QGuiApplication::platformName() != QLatin1String("wayland")) {
         const QRect hostGeom = m_host->frameGeometry();
         move(hostGeom.center() - QPoint(totalW / 2, totalH / 2));
     }
@@ -1344,6 +1515,9 @@ void LoadingOverlay::hideEvent(QHideEvent *event)
 {
     unregisterTick();
     QDialog::hideEvent(event);
+    if (!m_loading && windowModality() != Qt::NonModal) {
+        setWindowModality(Qt::NonModal);
+    }
 }
 
 void LoadingOverlay::keyPressEvent(QKeyEvent *event)

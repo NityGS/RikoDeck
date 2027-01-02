@@ -18,7 +18,8 @@
 
 <p align="center">
   <strong>Multi-purpose tool for Void Linux with KDE Plasma.</strong><br />
-  Built natively with <strong>Qt 6</strong> and <strong>KDE Frameworks 6 (Breeze)</strong> to inspect and clean apps,
+  Built natively with <strong>Qt 6 / KDE Frameworks 6 (Breeze)</strong> and a <strong>100% Safe Rust</strong> core
+  (8 <code>#![forbid(unsafe_code)]</code> crates via Corrosion) to inspect and clean apps,
   manage <strong>XBPS</strong> packages, isolated <strong>AppImages</strong>, and <strong>runit</strong> services,
   remove orphan leftovers, and run full <strong>Void Linux + KDE</strong> system maintenance from one place.
 </p>
@@ -27,26 +28,24 @@
 
 ## At a Glance
 
-| Workspace | Shortcut | What it does |
-| :--- | :---: | :--- |
-| **Visible Apps** | `Alt+1` | Inspect installed apps (XBPS, Flatpak, local, AppImage), live-parse configs, back up, reset, or uninstall cleanly |
-| **XBPS Manager** | `Alt+2` | Browse host repos, resolve dependencies, run 3-phase `libzstd` security audits, detect reverse-dep conflicts, and track Nexoid installs |
-| **AppImage Manager** | `Alt+3` | Install and atomically update `.AppImage` apps into isolated `/nexoidappimg/<app>/` folders with KDE categories and bilingual metadata |
-| **Orphan Leftovers** | `Alt+4` | Scan `$HOME` for orphaned XDG/Flatpak/KDE `kxmlgui` leftovers, broken launchers/autostarts, and dangling symlinks |
-| **Maintenance** | `Alt+5` | Run Void Linux + KDE audits, safe/deep cleanups (with `socklog` rotation & post-cleanup re-scan), Quick Updates, and backup/restorable exclusions |
-| **Services** | `Alt+6` | Manage Void Linux `runit` services in `/etc/sv` & `/var/service`, view live `/proc` or `sv` telemetry, detect conflicts, and inspect/save service logs |
-| **Session Log** | `Alt+7` | Review, filter, copy, and export a structured chronological log of every Nexoid action |
+Navigate via **3 category tabs** (`Alt+1`–`Alt+3`) with a zero-delay floating section picker (`Ctrl+1`–`Ctrl+3`, click or optional hover):
+
+| Category | Sections (`Ctrl+1`–`Ctrl+3`) | What it does |
+| :--- | :--- | :--- |
+| **Applications** (`Alt+1`) | **Installed** · **XBPS** · **AppImages** | Inspect installed apps (XBPS, Flatpak, Hosted games/PWAs, local, AppImage) with running-app lock & size sorting; browse host XBPS repos with 3-phase `libzstd` Safe Rust security audits; install/update isolated `/nexoidappimg/<app>/` AppImages |
+| **Cleanup** (`Alt+2`) | **Maintenance** · **Orphan Leftovers** | Run parallel Void Linux + KDE audits, safe/deep cleanups, Quick Updates, and backup/restorable exclusions; scan `$HOME` for orphaned XDG/Flatpak/`kxmlgui` leftovers, broken launchers, and dangling symlinks |
+| **System** (`Alt+3`) | **Services (runit)** · **Session Log** | Manage Void Linux `runit` services in `/etc/sv` & `/var/service` with live `/proc` telemetry, conflict detection, and service logs; review, filter, copy, and export the chronological session log |
 
 ---
 
 ## Features
 
-### Visible Apps
+### Installed Applications
 
-- **Multi-origin discovery:** Lists KDE launcher applications across **XBPS**, **Flatpak**, **local builds**, and **Nexoid-installed AppImages**, with optional **Terminal** app visibility in Settings and protected system-app visibility guarded in Danger Zone.
-- **Live config & storage inspector:** Resolves per-app `config`, `cache`, `state`, `data`, and Flatpak override locations using curated bilingual safety rules (`assets/rules/rules.json`), heuristic discovery, and live content parsing (INI/rc/conf, JSON/JSONC, TOML, XML, and Flatpak overrides with automatic secret redaction).
-- **Process awareness:** Detects running processes across `/proc`, Flatpak sandboxes, and active AppImages (`APPIMAGE=`), showing a live **Running** banner with one-click graceful close.
-- **Safe resets, backups & uninstalls:** Features a collapsible **Details** panel, fast native POSIX `fstatat` size scanning with priority sizing for the active app, unified `B / KB / MB / GB / TB` formatting (Maintenance reports binary `KiB / MiB / GiB / TiB`) with exact numeric **Size** sorting, a quick **Update AppImage…** shortcut, resets to Trash or permanently (with optional `.tar.zst` backups in `~/Documents/AppBackups/`), symlink-escape protection, and full uninstalls with user-trace cleanup.
+- **Multi-origin & Hosted Apps discovery:** Lists KDE launcher applications across **XBPS**, **Flatpak**, **Hosted games/sub-apps** (Steam, Lutris, Heroic, Bottles, Prism Launcher, Wine prefixes, and Chromium/Firefox PWAs — optionally hidden via **Settings → General**), **local builds**, and **Nexoid-installed AppImages**, with optional **Terminal** app visibility and protected system-app visibility guarded in Danger Zone.
+- **Live config & storage inspector (Safe Rust):** Resolves per-app `config`, `cache`, `state`, `data`, and Flatpak override locations using curated bilingual safety rules (`assets/rules/rules.json`), single-snapshot batched XDG heuristic discovery (`nexoid-resolver`), deep Steam/Proton/Wine/PWA inspection (`nexoid-hosted`, symlink-escape protected), and live content parsing (`nexoid-storage`: INI/rc/conf, JSON/JSONC, TOML, XML, and Flatpak overrides with automatic secret redaction).
+- **Process awareness & running-app lock:** Detects running processes via `nexoid-proc` across `/proc`, Flatpak sandboxes, active AppImages (`APPIMAGE=`), and hosted games (ignoring non-game helpers like `dolphin`, `fossilize_replay`, and `wineserver`), showing a live **Running** banner with one-click graceful close while locking data modifications until closed.
+- **Safe resets, size sorting, backups & uninstalls:** Features one-click disk-size sorting, a collapsible **Details** panel, zero-JSON Safe Rust recursive size scanning with priority sizing for the active app, unified `B / KB / MB / GB / TB` formatting, quick **Update AppImage…** access, resets to Trash or permanently (with optional `.tar.zst` backups in `~/Documents/AppBackups/`), bidirectional cached **EN ↔ ES** descriptions, and full uninstalls with user-trace cleanup.
 
 ### XBPS Manager
 
@@ -112,8 +111,8 @@
 - **Native Breeze & Non-KDE Support:** Fixed Breeze blue accent controls paired with Nexoid's warm gold brand badge, `12 px` interactive scrollbar hitboxes (`6 px` rounded visual thumb), pixel-exact scroll views, and automatic bundled Breeze Dark/Light fallback on non-KDE desktops.
 - **Wayland 3-Tier Icons:** Crisp premultiplied ARGB32 `xdg-toplevel-icon-v1` taskbar/titlebar icons, dedicated launcher icons, and in-app brand emblem.
 - **Fixed-Chrome Dialogs & `ConfirmDialog`:** Every modal dialog hides maximize/minimize buttons and locks geometry on KWin Wayland; confirmation dialogs (`520–1160 px`) show full unwrapped absolute paths, single-line aligned notices, and pinned footer actions.
-- **Lightweight & Responsive:** Opens immediately with fully asynchronous non-blocking background app/orphan/process analysis, concurrent `xbps-query` probes, native POSIX `fstatat` storage measurement, lazy-loaded secondary panels, off-thread audio cue decoding, stripped zero-unused-`DT_NEEDED` builds, and **15 CTest suites** verified on both Void Linux `glibc` and `musl`.
-- **Single-Instance, Localization, Settings Defaults & Danger Zone:** Duplicate launches raise the active Nexoid window/modal; live-switchable **English (US)** and **Spanish (Spain)** UI (`1,802` entries, `0` unfinished); one-click **Reset Defaults…** in **Settings → General** to restore only preferences without touching your language or data; privileged operations request `sudo` in-app without storing passwords; destructive toggles and 2-step **Factory Reset Nexoid** (with optional Nexoid XBPS uninstall) live inside a confirm-guarded **Settings → Danger Zone**.
+- **Lightweight & Hybrid Safe Rust Core:** Opens immediately with asynchronous non-blocking background app/orphan/process analysis, 8 `#![forbid(unsafe_code)]` Rust crates (`nexoid-audit`, `nexoid-maintdb`, `nexoid-hosted`, `nexoid-storage`, `nexoid-resolver`, `nexoid-appimg`, `nexoid-proc`, `nexoid-orphans`) bridged via a single Corrosion `staticlib` linking system `libzstd.so.1` (`0` unused `DT_NEEDED`), `O(1)` process-status caching, batched UI repaints, **35 Rust unit/`proptest`/doc-tests**, and **17 CTest suites** verified on both Void Linux `glibc` and `musl`.
+- **Single-Instance, Close Guard, Localization & Danger Zone:** Duplicate launches show a Breeze **Already Running** modal with PID and **Focus Existing Window**; active operations block accidental window closure (overridable in Danger Zone); live-switchable **English (US)** and **Spanish (Spain)** UI (**2,114** entries, `0` unfinished) plus persistent bidirectional **EN ↔ ES** translation caching (`~/.local/share/nexoid/translations.json`); one-click **Reset Defaults…** in **Settings → General**; and 2-step **Factory Reset Nexoid** (with optional Nexoid XBPS uninstall and translation-cache wipe) inside **Settings → Danger Zone**.
 
 ---
 
@@ -124,14 +123,14 @@
 Prebuilt `x86_64` (`glibc`) AppImages are published on the [Releases](https://github.com/NityGS/Nexoid/releases) page:
 
 ```sh
-chmod +x Nexoid-v1.1.0-x86_64.AppImage
-./Nexoid-v1.1.0-x86_64.AppImage
+chmod +x Nexoid-v1.2.0-x86_64.AppImage
+./Nexoid-v1.2.0-x86_64.AppImage
 ```
 
 Verify checksum:
 
 ```sh
-sha256sum -c Nexoid-v1.1.0-x86_64.AppImage.sha256
+sha256sum -c Nexoid-v1.2.0-x86_64.AppImage.sha256
 ```
 
 > **Void Linux `musl` users:** The prebuilt AppImage targets `glibc` and will not run directly on `musl`. Nexoid is fully `musl`-compatible — build it from source below.
@@ -152,7 +151,8 @@ sudo xbps-install -S base-devel cmake ninja extra-cmake-modules \
     qt6-base-devel qt6-tools-devel \
     kf6-kwidgetsaddons-devel kf6-kcoreaddons-devel \
     kf6-kcolorscheme-devel kf6-knotifications-devel \
-    kf6-kconfig-devel libzstd-devel
+    kf6-kconfig-devel libzstd-devel \
+    rust cargo corrosion pkg-config
 ```
 
 **Configure, build, test, and install**
@@ -184,5 +184,5 @@ sudo cmake --install build --prefix /usr/local
 ## License & Third-Party Notices
 
 - **Nexoid** is licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE).
-- Built with **Qt 6**, **KDE Frameworks 6**, and **Zstandard (`libzstd`)**.
+- Built with **Qt 6**, **KDE Frameworks 6**, **Rust (`Corrosion`)**, and **Zstandard (`libzstd`)**.
 - Bundles the **Sora Bold** typeface (`assets/fonts/Sora-Bold.ttf`, SIL Open Font License 1.1).

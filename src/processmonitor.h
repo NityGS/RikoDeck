@@ -28,7 +28,6 @@ public:
                                  const QVector<qint64> &pids,
                                  QString *errorMessage = nullptr);
 
-private:
     struct ProcEntry {
         qint64 pid = 0;
         QString commLower;
@@ -36,10 +35,17 @@ private:
         QString exePathClean;
         QString cmdline;
         QString appImageEnv;
+        QString steamAppId;
+        QString winePrefixEnv;
     };
 
+    // Exposed for deterministic unit testing without probing live /proc.
+    void setProcessesForTest(const QVector<ProcEntry> &procs);
+
+private:
     QVector<ProcEntry> m_userProcs;
     QHash<QString, QVector<qint64>> m_flatpakPids;
     QHash<QString, QVector<qint64>> m_exeToPids;
     QHash<QString, QVector<qint64>> m_commToPids;
+    mutable QHash<QString, RunningStatus> m_statusCache;
 };

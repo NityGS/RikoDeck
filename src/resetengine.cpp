@@ -59,23 +59,23 @@ bool ResetEngine::validatePathForDeletion(const QString &path,
     };
 
     if (path.trimmed().isEmpty()) {
-        return fail(QStringLiteral("Empty path."));
+        return fail(QCoreApplication::translate("ResetEngine", "Empty path."));
     }
     if (!QDir::isAbsolutePath(path)) {
-        return fail(QStringLiteral("Path must be absolute."));
+        return fail(QCoreApplication::translate("ResetEngine", "Path must be absolute."));
     }
 
     const QString cleaned = QDir::cleanPath(path);
     const QFileInfo fi(cleaned);
     if (!fi.exists() && !fi.isSymLink()) {
-        return fail(QStringLiteral("Path does not exist."));
+        return fail(QCoreApplication::translate("ResetEngine", "Path does not exist."));
     }
 
     // Verify parent directory resolves strictly inside canonical $HOME OR inside an isolated
     // AppImage data folder (<appImageRoot>/<slug>/{config,cache,state,data}), with no symlink escape.
     const QString parentCanonical = QFileInfo(fi.absolutePath()).canonicalFilePath();
     if (parentCanonical.isEmpty()) {
-        return fail(QStringLiteral("Parent directory cannot be resolved."));
+        return fail(QCoreApplication::translate("ResetEngine", "Parent directory cannot be resolved."));
     }
     const QString homePrefix = m_canonicalHome + QLatin1Char('/');
     const bool inHome = (parentCanonical == m_canonicalHome || parentCanonical.startsWith(homePrefix));
@@ -86,7 +86,7 @@ bool ResetEngine::validatePathForDeletion(const QString &path,
         && (parentCanonical == canonicalAppRoot || parentCanonical.startsWith(appRootPrefix));
 
     if (!inHome && !inAppImageRoot) {
-        return fail(QStringLiteral("Path is outside user home directory."));
+        return fail(QCoreApplication::translate("ResetEngine", "Path is outside user home directory."));
     }
 
     const QString resolvedSelf = fi.isSymLink()
@@ -95,23 +95,23 @@ bool ResetEngine::validatePathForDeletion(const QString &path,
 
     if (inAppImageRoot && !inHome) {
         if (resolvedSelf.isEmpty() || !resolvedSelf.startsWith(appRootPrefix)) {
-            return fail(QStringLiteral("Resolved path escapes AppImage storage directory."));
+            return fail(QCoreApplication::translate("ResetEngine", "Resolved path escapes AppImage storage directory."));
         }
         const QString relFromRoot = resolvedSelf.mid(appRootPrefix.size());
         const QStringList parts = relFromRoot.split(QLatin1Char('/'), Qt::SkipEmptyParts);
         if (parts.size() < 2) {
-            return fail(QStringLiteral("AppImage installation root cannot be deleted via Reset."));
+            return fail(QCoreApplication::translate("ResetEngine", "AppImage installation root cannot be deleted via Reset."));
         }
         const QString &sub = parts.at(1);
         if (sub != QLatin1String("config") && sub != QLatin1String("cache")
             && sub != QLatin1String("state") && sub != QLatin1String("data")) {
-            return fail(QStringLiteral("Protected AppImage file cannot be deleted via Reset: %1").arg(relFromRoot));
+            return fail(QCoreApplication::translate("ResetEngine", "Protected AppImage file cannot be deleted via Reset: %1").arg(relFromRoot));
         }
         return true;
     }
 
     if (resolvedSelf.isEmpty() || !resolvedSelf.startsWith(homePrefix)) {
-        return fail(QStringLiteral("Resolved path escapes user home directory."));
+        return fail(QCoreApplication::translate("ResetEngine", "Resolved path escapes user home directory."));
     }
 
     // Structural XDG root directories are NEVER deletable, even in Danger Zone mode.
@@ -133,7 +133,7 @@ bool ResetEngine::validatePathForDeletion(const QString &path,
     const QString relFromHome = resolvedSelf.mid(homePrefix.size());
     for (const QString &bad : alwaysForbiddenRel) {
         if (relFromHome == bad) {
-            return fail(QStringLiteral("Protected directory or system file cannot be deleted: ~/%1").arg(bad));
+            return fail(QCoreApplication::translate("ResetEngine", "Protected directory or system file cannot be deleted: ~/%1").arg(bad));
         }
     }
 
@@ -154,7 +154,7 @@ bool ResetEngine::validatePathForDeletion(const QString &path,
             if (relFromHome == bad
                 || ((bad == QLatin1String(".ssh") || bad == QLatin1String(".gnupg"))
                     && relFromHome.startsWith(bad + QLatin1Char('/')))) {
-                return fail(QStringLiteral("Protected directory or system file cannot be deleted: ~/%1").arg(bad));
+                return fail(QCoreApplication::translate("ResetEngine", "Protected directory or system file cannot be deleted: ~/%1").arg(bad));
             }
         }
     }
@@ -171,7 +171,7 @@ bool ResetEngine::createBackupArchive(const DesktopAppInfo &app,
     const QString tarBin = QStandardPaths::findExecutable(QStringLiteral("tar"));
     if (tarBin.isEmpty()) {
         if (errorOut) {
-            *errorOut = QStringLiteral("tar binary was not found in PATH.");
+            *errorOut = QCoreApplication::translate("ResetEngine", "tar binary was not found in PATH.");
         }
         return false;
     }
@@ -181,7 +181,7 @@ bool ResetEngine::createBackupArchive(const DesktopAppInfo &app,
         : cleanAbs(backupDir);
     if (!QDir().mkpath(targetDir)) {
         if (errorOut) {
-            *errorOut = QStringLiteral("Could not create backup directory: %1").arg(targetDir);
+            *errorOut = QCoreApplication::translate("ResetEngine", "Could not create backup directory: %1").arg(targetDir);
         }
         return false;
     }
@@ -210,7 +210,7 @@ bool ResetEngine::createBackupArchive(const DesktopAppInfo &app,
 
     if (homeRelPaths.isEmpty() && appImgRelPaths.isEmpty()) {
         if (errorOut) {
-            *errorOut = QStringLiteral("No valid paths to back up.");
+            *errorOut = QCoreApplication::translate("ResetEngine", "No valid paths to back up.");
         }
         return false;
     }
@@ -237,7 +237,7 @@ bool ResetEngine::createBackupArchive(const DesktopAppInfo &app,
         if (errorOut) {
             const QString stderrText = QString::fromUtf8(proc.readAllStandardError()).trimmed();
             *errorOut = stderrText.isEmpty()
-                ? QStringLiteral("tar failed with exit code %1.").arg(proc.exitCode())
+                ? QCoreApplication::translate("ResetEngine", "tar failed with exit code %1.").arg(proc.exitCode())
                 : stderrText;
         }
         QFile::remove(archivePath);
@@ -339,9 +339,9 @@ ResetReport ResetEngine::execute(const DesktopAppInfo &app,
                 const QString canonicalAppRoot = resolvedAppImageRoot();
                 if (!canonicalAppRoot.isEmpty()
                     && QDir::cleanPath(item.path).startsWith(canonicalAppRoot + QLatin1Char('/'))) {
-                    res.error = QStringLiteral("Could not move to Trash (AppImage storage filesystem may not support user Trash — enable Delete permanently with backup).");
+                    res.error = QCoreApplication::translate("ResetEngine", "Could not move to Trash (AppImage storage filesystem may not support user Trash — enable Delete permanently with backup).");
                 } else {
-                    res.error = QStringLiteral("Could not move to Trash.");
+                    res.error = QCoreApplication::translate("ResetEngine", "Could not move to Trash.");
                 }
             }
         } else {
@@ -358,7 +358,7 @@ ResetReport ResetEngine::execute(const DesktopAppInfo &app,
                 res.freedBytes = bytes;
             } else {
                 res.success = false;
-                res.error = QStringLiteral("Permanent deletion failed (check permissions).");
+                res.error = QCoreApplication::translate("ResetEngine", "Permanent deletion failed (check permissions).");
             }
         }
 
@@ -380,7 +380,8 @@ QVector<NexoidResetTarget> ResetEngine::collectNexoidFactoryResetTargets(
     const QString &cacheBase,
     const QString &stateBase,
     const QString &homeDir,
-    const QString &appImageRootDir)
+    const QString &appImageRootDir,
+    bool includeTranslationsDb)
 {
     const QString home = cleanAbs(homeDir.isEmpty() ? QDir::homePath() : homeDir);
     const QString cfg = cleanAbs(
@@ -459,10 +460,48 @@ QVector<NexoidResetTarget> ResetEngine::collectNexoidFactoryResetTargets(
         }
     }
 
-    // 3. Nexoid local databases (~/.local/share/nexoid: maintenance-db.json, xbps-installed.json)
+    // 3. Nexoid local databases (~/.local/share/nexoid: translations-db.json, maintenance-db.json, xbps-installed.json)
     if (!data.isEmpty()) {
-        addTarget(data + QStringLiteral("/nexoid"),
-                  QCoreApplication::translate("ResetEngine", "Local databases (Maintenance & XBPS)"));
+        const QString nexoidDataDir = data + QStringLiteral("/nexoid");
+        const QString transDbPath = nexoidDataDir + QStringLiteral("/translations-db.json");
+        const bool transDbExists = QFileInfo::exists(transDbPath);
+
+        if (includeTranslationsDb) {
+            qint64 transDbBytes = 0;
+            if (transDbExists) {
+                transDbBytes = AppPathResolver::computePathSize(transDbPath);
+                addTarget(transDbPath,
+                          QCoreApplication::translate("ResetEngine", "Dynamic translation database (EN ↔ ES)"));
+            }
+
+            const int beforeCount = targets.size();
+            addTarget(nexoidDataDir,
+                      QCoreApplication::translate("ResetEngine", "Local databases (Maintenance & XBPS)"));
+            if (targets.size() > beforeCount && transDbBytes > 0) {
+                targets.last().sizeBytes = qMax<qint64>(0, targets.last().sizeBytes - transDbBytes);
+            }
+        } else if (transDbExists && QDir(nexoidDataDir).exists()) {
+            // Preserve translations-db.json by removing sibling files/folders individually instead of the whole directory.
+            const QFileInfoList entries = QDir(nexoidDataDir).entryInfoList(
+                QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot,
+                QDir::Name);
+            for (const QFileInfo &fi : entries) {
+                const QString fn = fi.fileName();
+                if (fn.compare(QStringLiteral("translations-db.json"), Qt::CaseInsensitive) == 0) {
+                    continue;
+                }
+                QString lbl = QCoreApplication::translate("ResetEngine", "Local database (Nexoid)");
+                if (fn.compare(QStringLiteral("maintenance-db.json"), Qt::CaseInsensitive) == 0) {
+                    lbl = QCoreApplication::translate("ResetEngine", "Maintenance exclusions & history database");
+                } else if (fn.compare(QStringLiteral("xbps-installed.json"), Qt::CaseInsensitive) == 0) {
+                    lbl = QCoreApplication::translate("ResetEngine", "XBPS install history database");
+                }
+                addTarget(fi.absoluteFilePath(), lbl);
+            }
+        } else {
+            addTarget(nexoidDataDir,
+                      QCoreApplication::translate("ResetEngine", "Local databases (Maintenance & XBPS)"));
+        }
     }
 
     // 4. Nexoid internal cache (~/.cache/nexoid: UI audio cue cache)
@@ -556,7 +595,7 @@ NexoidFactoryResetReport ResetEngine::executeNexoidFactoryReset(
         const QString cleaned = cleanAbs(t.path);
         if (isDangerousTopLevel(cleaned)) {
             report.failedCount++;
-            report.errors.append(QStringLiteral("Refused unsafe path: %1").arg(cleaned));
+            report.errors.append(QCoreApplication::translate("ResetEngine", "Refused unsafe path: %1").arg(cleaned));
             continue;
         }
 
@@ -571,7 +610,7 @@ NexoidFactoryResetReport ResetEngine::executeNexoidFactoryReset(
         if (t.isAppImagesRoot && t.requiresRoot && ::geteuid() != 0) {
             const QString sudoPath = QStandardPaths::findExecutable(QStringLiteral("sudo"));
             if (sudoPath.isEmpty()) {
-                errMsg = QStringLiteral("sudo binary not found to remove %1").arg(cleaned);
+                errMsg = QCoreApplication::translate("ResetEngine", "sudo binary not found to remove %1").arg(cleaned);
             } else {
                 QProcess proc;
                 QStringList args;
@@ -583,7 +622,7 @@ NexoidFactoryResetReport ResetEngine::executeNexoidFactoryReset(
                 args << QStringLiteral("--") << QStringLiteral("/bin/rm") << QStringLiteral("-rf") << QStringLiteral("--") << cleaned;
                 proc.start(sudoPath, args);
                 if (!proc.waitForStarted(5000)) {
-                    errMsg = QStringLiteral("Could not launch sudo to remove %1").arg(cleaned);
+                    errMsg = QCoreApplication::translate("ResetEngine", "Could not launch sudo to remove %1").arg(cleaned);
                 } else {
                     if (!sudoPassword.isEmpty()) {
                         QByteArray pw = (sudoPassword + QLatin1Char('\n')).toUtf8();
@@ -594,14 +633,14 @@ NexoidFactoryResetReport ResetEngine::executeNexoidFactoryReset(
                     if (!proc.waitForFinished(120000)) {
                         proc.kill();
                         proc.waitForFinished(2000);
-                        errMsg = QStringLiteral("Timed out removing %1").arg(cleaned);
+                        errMsg = QCoreApplication::translate("ResetEngine", "Timed out removing %1").arg(cleaned);
                     } else if (proc.exitCode() == 0 && !QFileInfo::exists(cleaned)) {
                         ok = true;
                         report.appImagesRootRemoved = true;
                     } else {
                         const QString se = QString::fromUtf8(proc.readAllStandardError()).trimmed();
                         errMsg = se.isEmpty()
-                            ? QStringLiteral("sudo rm -rf failed for %1 (exit %2)").arg(cleaned).arg(proc.exitCode())
+                            ? QCoreApplication::translate("ResetEngine", "sudo rm -rf failed for %1 (exit %2)").arg(cleaned).arg(proc.exitCode())
                             : se;
                     }
                 }
@@ -612,12 +651,12 @@ NexoidFactoryResetReport ResetEngine::executeNexoidFactoryReset(
                 report.appImagesRootRemoved = true;
             }
             if (!ok) {
-                errMsg = QStringLiteral("Could not delete directory %1").arg(cleaned);
+                errMsg = QCoreApplication::translate("ResetEngine", "Could not delete directory %1").arg(cleaned);
             }
         } else {
             ok = QFile::remove(cleaned);
             if (!ok) {
-                errMsg = QStringLiteral("Could not delete file %1").arg(cleaned);
+                errMsg = QCoreApplication::translate("ResetEngine", "Could not delete file %1").arg(cleaned);
             }
         }
 

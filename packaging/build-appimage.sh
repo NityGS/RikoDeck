@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-/tmp/nexoid-appimage/build}"
 if [ -z "${VERSION:-}" ]; then
     VERSION="$(sed -n 's/^project(Nexoid VERSION \([0-9.]*\).*/\1/p' "$ROOT_DIR/CMakeLists.txt")"
-    VERSION="${VERSION:-1.1.0}"
+    VERSION="${VERSION:-1.2.0}"
 fi
 OUT_DIR="${OUT_DIR:-/tmp/nexoid-appimage/out}"
 WORK_DIR="${WORK_DIR:-/tmp/nexoid-appimage/work}"
@@ -84,10 +84,12 @@ ICONS=(
     dialog-password dialog-question dialog-warning
     document-open document-save edit-clear edit-copy edit-delete edit-find
     edit-select-all edit-select-none edit-undo folder folder-open help-about
-    internet-web-browser list-add media-playback-pause media-playback-start
-    media-playback-stop object-locked object-unlocked package-x-generic
+    help-about-symbolic info-symbolic internet-web-browser list-add
+    media-playback-pause media-playback-start media-playback-stop
+    object-locked object-locked-symbolic object-unlocked package-x-generic
     preferences-desktop-locale preferences-system preferences-system-services process-stop search
-    text-x-generic user-trash view-list-details view-list-tree view-refresh window-close
+    text-x-generic user-trash view-list-details view-list-tree view-refresh
+    view-sort view-sort-descending window-close window-duplicate
 )
 for theme in breeze-dark breeze; do
     if [ -f "/usr/share/icons/$theme/index.theme" ]; then

@@ -6,8 +6,10 @@
 #include <QFont>
 #include <QHash>
 #include <QIcon>
+#include <QLabel>
 #include <QLayout>
 #include <QList>
+#include <QPushButton>
 #include <QString>
 #include <QStringList>
 #include <QStyledItemDelegate>
@@ -34,13 +36,19 @@ namespace NexoidUi
 inline constexpr int kPathsEmptyPage = 0;
 inline constexpr int kPathsTreePage = 1;
 
-inline constexpr int kTabOverview = 0;
-inline constexpr int kTabXbps = 1;
-inline constexpr int kTabAppImages = 2;
-inline constexpr int kTabOrphans = 3;
-inline constexpr int kTabMaintenance = 4;
-inline constexpr int kTabServices = 5;
-inline constexpr int kTabLog = 6;
+inline constexpr int kTabApplications = 0;
+inline constexpr int kTabCleanup = 1;
+inline constexpr int kTabSystem = 2;
+
+inline constexpr int kSubAppsInstalled = 0;
+inline constexpr int kSubAppsXbps = 1;
+inline constexpr int kSubAppsAppImages = 2;
+
+inline constexpr int kSubCleanupMaintenance = 0;
+inline constexpr int kSubCleanupOrphans = 1;
+
+inline constexpr int kSubSystemServices = 0;
+inline constexpr int kSubSystemLog = 1;
 
 inline constexpr int kAppIndexRole = Qt::UserRole + 1;
 inline constexpr int kAppSubtitleRole = Qt::UserRole + 2;
@@ -79,12 +87,14 @@ public:
 
 void addBreezeSearchIcon(QLineEdit *edit);
 void styleDynamicTitlePill(QFrame *pill, QLabel *label, const QColor &col);
+void styleSummaryPill(QLabel *label, const QColor &col);
+QFont brandWordmarkFont(qreal scaleFactor = 1.75);
 
 QString buildBreezeScrollbarCss(const QString &prefix,
                                 const QColor &accent,
                                 bool includeHorizontal = false,
-                                int minHandle = 32,
-                                int padV = 4);
+                                int minHandle = 26,
+                                int padV = 3);
 QString buildTransparentScrollAreaCss(const QString &objectName, const QColor &accent);
 QString buildIntegratedTableStyle(const QString &selector,
                                   const QString &baseBg,
@@ -92,7 +102,28 @@ QString buildIntegratedTableStyle(const QString &selector,
                                   const QColor &accent,
                                   const QString &fgCol,
                                   const QString &mutedCol,
-                                  bool dark);
+                                  bool dark,
+                                  bool includeHorizontalScrollbar = false,
+                                  int itemHeightPx = 34);
+
+class ElidedLabel final : public QLabel
+{
+public:
+    explicit ElidedLabel(QWidget *parent = nullptr);
+    QSize minimumSizeHint() const override;
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+};
+
+class CenteredIconPushButton final : public QPushButton
+{
+public:
+    using QPushButton::QPushButton;
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+};
 
 class CollapsibleHeaderButton final : public QAbstractButton
 {
@@ -183,7 +214,6 @@ private:
     QColor m_normalColor;
     QColor m_accentColor;
     QColor m_mutedColor;
-    QString m_borderCol;
     bool m_dark = true;
     bool m_syncing = false;
     QFrame *m_tagsBox = nullptr;

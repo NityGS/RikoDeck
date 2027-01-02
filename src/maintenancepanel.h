@@ -59,7 +59,9 @@ public:
     void saveSettings(KConfigGroup &group) const;
     void retranslateUi();
     void ensureSystemInfoLoaded();
+    void refreshSystemInfo();
     void focusSearch();
+    void collapseDetails();
 
     bool isRunning() const { return m_running; }
     void stopIfRunning(bool force = false);
@@ -290,6 +292,7 @@ private:
     QComboBox *m_exclStateFilter = nullptr;
     QTreeWidget *m_exclTree = nullptr;
     QFrame *m_exclDetailsCard = nullptr;
+    QAbstractButton *m_exclDetailsToggleBtn = nullptr;
     QLabel *m_exclDetailsToggleIcon = nullptr;
     QLabel *m_exclDetailsToggleText = nullptr;
     QLabel *m_exclDetailsSummary = nullptr;
@@ -312,6 +315,7 @@ private:
 
     // Runtime state
     MaintenanceSummary m_summary;
+    QString m_lastCompletedTime;
     QVector<ResultRow> m_baselineResultRows;
     MaintenanceSummary m_baselineSummary;
     MaintenanceMode m_activeMode = MaintenanceMode::Check;

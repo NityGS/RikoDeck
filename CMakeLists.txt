@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(Nexoid VERSION 1.1.0 LANGUAGES CXX)
+project(Nexoid VERSION 1.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,7 +17,14 @@ find_package(KF6Notifications 6.0 REQUIRED)
 find_package(KF6Config 6.0 REQUIRED)
 find_path(ZSTD_INCLUDE_DIR NAMES zstd.h REQUIRED)
 find_library(ZSTD_LIBRARY NAMES zstd REQUIRED)
+find_package(Corrosion REQUIRED)
 include(GNUInstallDirs)
+
+corrosion_import_crate(
+    MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml"
+    CRATES "nexoid-ffi"
+)
+target_link_libraries(nexoid_ffi INTERFACE ${ZSTD_LIBRARY})
 
 set(NEXOID_COMMON_COMPILE_FLAGS -Wall -Wextra -Wpedantic)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -35,6 +42,8 @@ add_library(nexoid_core STATIC
     src/appimagemanager.h
     src/desktopappscanner.cpp
     src/desktopappscanner.h
+    src/hostedappengine.cpp
+    src/hostedappengine.h
     src/apppathresolver.cpp
     src/apppathresolver.h
     src/livestorageanalyzer.cpp
@@ -47,6 +56,7 @@ add_library(nexoid_core STATIC
     src/resetengine.h
     src/runitserviceengine.cpp
     src/runitserviceengine.h
+    src/rustbridge.h
     src/uninstallengine.cpp
     src/uninstallengine.h
     src/kderefreshengine.cpp
@@ -59,6 +69,8 @@ add_library(nexoid_core STATIC
     src/selfupdateengine.h
     src/singleinstance.cpp
     src/singleinstance.h
+    src/translationengine.cpp
+    src/translationengine.h
     src/uisound.cpp
     src/uisound.h
     src/xbpsinstallhistory.cpp
@@ -71,6 +83,8 @@ add_library(nexoid_core STATIC
 )
 
 target_include_directories(nexoid_core PUBLIC src ${ZSTD_INCLUDE_DIR})
+target_include_directories(nexoid_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/rust/include")
+target_link_libraries(nexoid_core PRIVATE nexoid_ffi)
 target_link_libraries(nexoid_core PUBLIC Qt6::Core Qt6::Network ${ZSTD_LIBRARY})
 target_compile_definitions(nexoid_core PUBLIC
     NEXOID_VERSION="${PROJECT_VERSION}"
@@ -277,4 +291,6 @@ if(BUILD_TESTING)
     nexoid_add_test(tst_maintenancedb tests/tst_maintenancedb.cpp)
     nexoid_add_test(tst_maintenanceengine tests/tst_maintenanceengine.cpp)
     nexoid_add_test(tst_runitserviceengine tests/tst_runitserviceengine.cpp)
+    nexoid_add_test(tst_translationengine tests/tst_translationengine.cpp)
+    nexoid_add_test(tst_hostedappengine tests/tst_hostedappengine.cpp)
 endif()

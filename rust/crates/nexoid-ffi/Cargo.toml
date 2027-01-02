@@ -1,0 +1,21 @@
+[package]
+name = "nexoid-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "nexoid_ffi"
+crate-type = ["staticlib"]
+
+[dependencies]
+nexoid-audit = { path = "../nexoid-audit" }
+nexoid-maintdb = { path = "../nexoid-maintdb" }
+nexoid-hosted = { path = "../nexoid-hosted" }
+nexoid-storage = { path = "../nexoid-storage" }
+nexoid-resolver = { path = "../nexoid-resolver" }
+nexoid-appimg = { path = "../nexoid-appimg" }
+nexoid-proc = { path = "../nexoid-proc" }
+nexoid-orphans = { path = "../nexoid-orphans" }
+serde.workspace = true
+serde_json.workspace = true

@@ -42,5 +42,6 @@ void setMuted(bool muted);
 bool isMuted();
 void clearCachedPaths();
 void preload();
-void play(Cue cue);
+void shutdown();
+void play(Cue cue, bool triggerPreload = true);
 }

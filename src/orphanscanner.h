@@ -32,10 +32,5 @@ public:
                                                   const QSet<QString> *preloadedRunningProcesses = nullptr);
 
 private:
-    static bool isSystemOwnedEntry(const QString &entryName, EntryCategory category);
-    static QString normalizeStem(const QString &entryName);
-    static bool isFlatpakBrowserStubDir(const QString &appDir);
-    static bool isPlasmaOverrideFile(const QString &overridePath);
-
     QString m_homeDir;
 };

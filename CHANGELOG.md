@@ -2,6 +2,30 @@
 
 All notable changes to **Nexoid** are documented in this file (Spanish translation: `CHANGELOG_ES.md`).
 
+## [v1.2.0] - 2027-01-02
+
+### Added
+- **Hybrid Safe Rust (`#![forbid(unsafe_code)]`) Core Architecture:** Migrated 8 UI-free core engines into 8 pure Safe Rust crates bridged via a single `Corrosion` static library (`nexoid-ffi`, Fat LTO, `opt-level = "s"`, `panic = "abort"`, dynamically linking system `libzstd.so.1` via `pkg-config` with `0` unused `DT_NEEDED`), while preserving 100% of the native KDE Plasma 6 / Breeze Qt6 UI:
+  - `nexoid-audit` (`XbpsSecurityVerifier`): linear `O(n)` ReDoS-free `RegexSet` script auditing, PAX `size`/`linkpath` parsing, and symlink/hardlink target checks over streaming system `libzstd`.
+  - `nexoid-maintdb` (`MaintenanceDatabase`): bounded thread-safe `O(1)` Rust Regex cache, log normalization, pattern merge/split, and JSON/backup validation.
+  - `nexoid-hosted` (`HostedAppEngine`): Steam VDF/ACF/Proton AppData, Lutris YAML, Heroic, Bottles, Prism Launcher, Wine, and browser Web App detection and symlink-safe path resolution.
+  - `nexoid-storage` (`LiveStorageAnalyzer`): INI/rc/conf, JSON/JSONC, TOML, XML, and Flatpak override parsing with secret redaction.
+  - `nexoid-resolver` (`AppPathResolver`): embedded `rules.json` parsing, protected-path guards, single-snapshot batched XDG heuristic matching, and zero-JSON scalar recursive disk sizing (`nexoid_compute_path_size`) with atomic cancellation.
+  - `nexoid-appimg` (`AppImageManager` binary subset): checked-endian ELF / Type 1 & 2 / `go-appimage` SquashFS validation, zero-JSON PNG/SVG byte detection, and pure Safe Rust FIPS 180-4 streaming SHA-256.
+  - `nexoid-proc` (`ProcessMonitor`) & `nexoid-orphans` (`OrphanScanner`): safe `/proc` user scanning (`MetadataExt::uid()`), hosted/AppImage matching with helper-process guards, and 5-stage orphan/broken-launcher/dangling-symlink scanning reusing `nexoid-resolver` and `nexoid-proc`.
+- **3-Category Navigation & Collapsible Sub-View Popup:** Reorganized top-level navigation into 3 clean categories — **Applications** (`Alt+1`: Installed, XBPS, AppImages), **Cleanup** (`Alt+2`: Maintenance, Orphan Leftovers), and **System** (`Alt+3`: Services, Session Log) — with a zero-delay floating button popup (`Ctrl+1`–`Ctrl+3`), optional open-on-hover toggle in Settings (off by default), automatic dismissal when leaving the tab/popup hitbox, and automatic collapse of Details panels when switching sections.
+- **Hosted Applications Engine & Hide Toggle (`HostedAppEngine`):** Detects launcher-hosted sub-apps and games (Steam, Lutris, Heroic, Bottles, Prism Launcher, standalone Wine shortcuts, and Chromium/Firefox PWAs) separately from their parent XBPS/Flatpak launcher, inspects their real install folders, Proton/Wine AppData saves, DXVK/shader caches, Workshop, and userdata safely without following escaping symlinks, protects parent launchers from accidental uninstall, and adds a **Hide hosted sub-apps** option in **Settings → General**.
+- **Bidirectional Cached Dynamic Translation Engine (`TranslationEngine`):** Added bidirectional **EN ↔ ES** dynamic description translation for installed apps, AppImages, and XBPS packages backed by a persistent local JSON database (`~/.local/share/nexoid/translations.json`) with Google Translate + MyMemory fallback and a dedicated checkbox to clear cached translations in **Settings → Danger Zone → Factory Reset Nexoid**.
+- **Safety Guards, Single-Instance Dialog & Quality of Life:**
+  - **Running-app data lock:** Applications currently detected as running lock their *Installed Apps* data/config tree into a muted non-interactive container and disable Reset/Uninstall until closed, while excluding file managers, Steam helpers, and Wine background daemons (`dolphin`, `fossilize_replay`, `wineserver`, etc.) from false positives.
+  - **Close-while-busy protection:** Blocks closing Nexoid (`×` / `Ctrl+Q`) while XBPS, Maintenance, Uninstall, AppImage, Services, KDE refresh, or Update operations are actively running, with a confirm-guarded override in **Settings → Danger Zone**.
+  - **Single-instance "Already Running" dialog:** Launching a second Nexoid instance now displays a clean Breeze modal with the active PID and a **Focus Existing Window** button (raising the existing window without replaying the startup sound).
+  - **Sorting, Badges & UI Polish:** Added size-sorting toggle buttons in *Installed Apps* and *Orphan Leftovers*, added `Installed · Explicit` status badges for non-Nexoid explicit XBPS packages, unified Astreon-matched slim Breeze scrollbars across every view, improved readability of the Services log viewer, and centered the `Sora-Bold` branding in **About Nexoid**.
+
+### Improved & Fixed
+- **Navigation & Runtime Efficiency:** Added an `O(1)` per-snapshot cache in `ProcessMonitor::statusForApp()` (eliminating repeated FFI calls while filtering, selecting apps, or checking paths), removed eager startup `AppPathResolver` construction on the UI thread, eliminated duplicate `onTabChanged` firing inside `navigateTo()`, wrapped bulk list/tree repopulations in `setUpdatesEnabled(false/true)` with hoisted theme icons, added RGBA change caching in `styleDynamicTitlePill`/`styleSummaryPill` to skip no-op Qt QSS repolishes, avoided redundant `stat()`/file reads on row selection, added a `100 ms` search debounce to *Session Log*, and purged dead C++ wrappers, unused FFI exports, and redundant headers.
+- **Window & Updater Fixes:** Fixed KWin Wayland maximize/unmaximize animation persistence (`WindowWidth`/`WindowHeight`/`WindowMaximized`), ensured automatic update checks display the `LoadingOverlay`, eliminated multi-box colored rich tooltips, updated `packaging/build-appimage.sh` with newly used Breeze icons, and expanded Spanish localization to **2,114** entries (`0` unfinished, `0` obsolete) alongside **35 Rust tests** (`proptest` + unit + doc-tests) and **17 CTests**.
+
 ## [v1.1.0] - 2027-01-01
 
 ### Added

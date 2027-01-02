@@ -1,12 +1,12 @@
 #include "processmonitor.h"
+#include "rustbridge.h"
 
-#include <QByteArray>
-#include <QByteArrayView>
-#include <QDir>
+#include <QCoreApplication>
 #include <QFile>
-#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QProcess>
-#include <QSet>
 #include <QStandardPaths>
 
 #include <cerrno>
@@ -20,25 +20,118 @@ namespace
 {
 bool isCriticalSessionBinary(const QString &name)
 {
-    static const QSet<QString> critical = {
-        QStringLiteral("plasmashell"),
-        QStringLiteral("kwin_wayland"),
-        QStringLiteral("kwin_x11"),
-        QStringLiteral("kded6"),
-        QStringLiteral("startplasma-wayland"),
-        QStringLiteral("dbus-daemon"),
-        QStringLiteral("dbus-run-session"),
-        QStringLiteral("pipewire"),
-        QStringLiteral("pipewire-pulse"),
-        QStringLiteral("wireplumber"),
-        QStringLiteral("xwayland"),
-        QStringLiteral("xdg-desktop-portal"),
-        QStringLiteral("xdg-desktop-portal-kde"),
-        QStringLiteral("nexoid"),
-    };
-    return critical.contains(name.toLower());
+    if (name.isEmpty()) {
+        return false;
+    }
+    QJsonObject req;
+    req.insert(QStringLiteral("name"), name);
+    return NexoidRust::callJsonObject(&nexoid_proc_is_critical_json, req)
+        .value(QStringLiteral("value"))
+        .toBool();
+}
+
+QString originToKey(AppOrigin origin)
+{
+    switch (origin) {
+    case AppOrigin::Native:
+        return QStringLiteral("native");
+    case AppOrigin::Local:
+        return QStringLiteral("local");
+    case AppOrigin::Flatpak:
+        return QStringLiteral("flatpak");
+    case AppOrigin::AppImage:
+        return QStringLiteral("app_image");
+    case AppOrigin::Hosted:
+        return QStringLiteral("hosted");
+    }
+    return QStringLiteral("native");
+}
+
+QString hostedKindToKey(HostedAppKind kind)
+{
+    switch (kind) {
+    case HostedAppKind::None:
+        return QStringLiteral("none");
+    case HostedAppKind::Steam:
+        return QStringLiteral("steam");
+    case HostedAppKind::Lutris:
+        return QStringLiteral("lutris");
+    case HostedAppKind::Heroic:
+        return QStringLiteral("heroic");
+    case HostedAppKind::Bottles:
+        return QStringLiteral("bottles");
+    case HostedAppKind::PrismLauncher:
+        return QStringLiteral("prism_launcher");
+    case HostedAppKind::Wine:
+        return QStringLiteral("wine");
+    case HostedAppKind::WebApp:
+        return QStringLiteral("web_app");
+    case HostedAppKind::LauncherShortcut:
+        return QStringLiteral("launcher_shortcut");
+    }
+    return QStringLiteral("none");
+}
+
+QJsonObject procToJson(const ProcessMonitor::ProcEntry &entry)
+{
+    QJsonObject obj;
+    obj.insert(QStringLiteral("pid"), entry.pid);
+    obj.insert(QStringLiteral("comm_lower"), entry.commLower);
+    obj.insert(QStringLiteral("exe_base_lower"), entry.exeBaseLower);
+    obj.insert(QStringLiteral("exe_path_clean"), entry.exePathClean);
+    obj.insert(QStringLiteral("cmdline"), entry.cmdline);
+    obj.insert(QStringLiteral("app_image_env"), entry.appImageEnv);
+    obj.insert(QStringLiteral("steam_app_id"), entry.steamAppId);
+    obj.insert(QStringLiteral("wine_prefix_env"), entry.winePrefixEnv);
+    return obj;
+}
+
+ProcessMonitor::ProcEntry procFromJson(const QJsonObject &obj)
+{
+    ProcessMonitor::ProcEntry entry;
+    entry.pid = obj.value(QStringLiteral("pid")).toInteger();
+    entry.commLower = obj.value(QStringLiteral("comm_lower")).toString();
+    entry.exeBaseLower = obj.value(QStringLiteral("exe_base_lower")).toString();
+    entry.exePathClean = obj.value(QStringLiteral("exe_path_clean")).toString();
+    entry.cmdline = obj.value(QStringLiteral("cmdline")).toString();
+    entry.appImageEnv = obj.value(QStringLiteral("app_image_env")).toString();
+    entry.steamAppId = obj.value(QStringLiteral("steam_app_id")).toString();
+    entry.winePrefixEnv = obj.value(QStringLiteral("wine_prefix_env")).toString();
+    return entry;
+}
+
+QJsonObject appMatchToJson(const DesktopAppInfo &app)
+{
+    QJsonObject obj;
+    obj.insert(QStringLiteral("origin"), originToKey(app.origin));
+    obj.insert(QStringLiteral("hosted_kind"), hostedKindToKey(app.hostedKind));
+    obj.insert(QStringLiteral("binary_name"), app.binaryName);
+    obj.insert(QStringLiteral("flatpak_id"), app.flatpakId);
+    obj.insert(QStringLiteral("app_image_path"), app.appImagePath);
+    obj.insert(QStringLiteral("app_image_root_dir"), app.appImageRootDir);
+    obj.insert(QStringLiteral("hosted_app_id"), app.hostedAppId);
+    obj.insert(QStringLiteral("hosted_install_dir"), app.hostedInstallDir);
+    obj.insert(QStringLiteral("hosted_wine_prefix"), app.hostedWinePrefix);
+    return obj;
 }
 } // namespace
+
+void ProcessMonitor::setProcessesForTest(const QVector<ProcEntry> &procs)
+{
+    m_userProcs = procs;
+    m_flatpakPids.clear();
+    m_exeToPids.clear();
+    m_commToPids.clear();
+    m_statusCache.clear();
+    for (const ProcEntry &entry : m_userProcs) {
+        if (!entry.exeBaseLower.isEmpty()) {
+            m_exeToPids[entry.exeBaseLower].append(entry.pid);
+        }
+        if (!entry.commLower.isEmpty()) {
+            m_commToPids[entry.commLower].append(entry.pid);
+        }
+    }
+}
 
 void ProcessMonitor::refresh(bool scanAppImageEnv, bool queryFlatpak)
 {
@@ -46,6 +139,7 @@ void ProcessMonitor::refresh(bool scanAppImageEnv, bool queryFlatpak)
     m_flatpakPids.clear();
     m_exeToPids.clear();
     m_commToPids.clear();
+    m_statusCache.clear();
 
     const uid_t myUid = ::getuid();
     const qint64 selfPid = static_cast<qint64>(::getpid());
@@ -76,76 +170,23 @@ void ProcessMonitor::refresh(bool scanAppImageEnv, bool queryFlatpak)
         }
     }
 
-    // 2. Scan /proc for current user's processes.
-    QDir procDir(QStringLiteral("/proc"));
-    const QStringList entries = procDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-    m_userProcs.reserve(128);
-    for (const QString &name : entries) {
-        bool ok = false;
-        const qint64 pid = name.toLongLong(&ok);
-        if (!ok || pid <= 1 || pid == selfPid) {
-            continue;
+    // 2. Scan /proc for current user's processes via Safe Rust (`nexoid-proc`).
+    QJsonObject req;
+    req.insert(QStringLiteral("uid"), static_cast<qint64>(myUid));
+    req.insert(QStringLiteral("self_pid"), selfPid);
+    req.insert(QStringLiteral("scan_appimage_env"), scanAppImageEnv);
+
+    const QJsonArray arr = NexoidRust::callJsonArray(&nexoid_proc_scan_user_json, req);
+    m_userProcs.reserve(arr.size());
+    for (const QJsonValue &val : arr) {
+        ProcEntry entry = procFromJson(val.toObject());
+        if (!entry.exeBaseLower.isEmpty()) {
+            m_exeToPids[entry.exeBaseLower].append(entry.pid);
         }
-
-        const QString pidPath = QStringLiteral("/proc/") + name;
-        struct stat st {};
-        if (::stat(QFile::encodeName(pidPath).constData(), &st) != 0 || st.st_uid != myUid) {
-            continue;
+        if (!entry.commLower.isEmpty()) {
+            m_commToPids[entry.commLower].append(entry.pid);
         }
-
-        ProcEntry entry;
-        entry.pid = pid;
-
-        QFile commFile(pidPath + QStringLiteral("/comm"));
-        if (commFile.open(QIODevice::ReadOnly)) {
-            entry.commLower = QString::fromUtf8(commFile.readAll()).trimmed().toLower();
-        }
-
-        const QFileInfo exeLink(pidPath + QStringLiteral("/exe"));
-        if (exeLink.isSymLink()) {
-            QString target = exeLink.symLinkTarget();
-            if (target.endsWith(QStringLiteral(" (deleted)"))) {
-                target.chop(10);
-            }
-            entry.exePathClean = QDir::cleanPath(target);
-            entry.exeBaseLower = QFileInfo(target).fileName().toLower();
-        }
-
-        if (scanAppImageEnv) {
-            QFile cmdFile(pidPath + QStringLiteral("/cmdline"));
-            if (cmdFile.open(QIODevice::ReadOnly)) {
-                QByteArray rawCmd = cmdFile.read(4096);
-                rawCmd.replace('\0', ' ');
-                entry.cmdline = QString::fromUtf8(rawCmd).trimmed();
-            }
-
-            QFile envFile(pidPath + QStringLiteral("/environ"));
-            if (envFile.open(QIODevice::ReadOnly)) {
-                const QByteArray rawEnv = envFile.read(65536);
-                constexpr QByteArrayView kAppImageKey("APPIMAGE=");
-                qsizetype pos = 0;
-                while ((pos = rawEnv.indexOf(kAppImageKey, pos)) != -1) {
-                    if (pos == 0 || rawEnv.at(pos - 1) == '\0') {
-                        const qsizetype valStart = pos + kAppImageKey.size();
-                        const qsizetype valEnd = rawEnv.indexOf('\0', valStart);
-                        const qsizetype len = (valEnd < 0) ? (rawEnv.size() - valStart) : (valEnd - valStart);
-                        entry.appImageEnv = QDir::cleanPath(QString::fromUtf8(rawEnv.constData() + valStart, len));
-                        break;
-                    }
-                    pos += kAppImageKey.size();
-                }
-            }
-        }
-
-        if (!entry.commLower.isEmpty() || !entry.exeBaseLower.isEmpty() || !entry.appImageEnv.isEmpty()) {
-            if (!entry.exeBaseLower.isEmpty()) {
-                m_exeToPids[entry.exeBaseLower].append(entry.pid);
-            }
-            if (!entry.commLower.isEmpty()) {
-                m_commToPids[entry.commLower].append(entry.pid);
-            }
-            m_userProcs.append(std::move(entry));
-        }
+        m_userProcs.append(std::move(entry));
     }
 }
 
@@ -177,50 +218,71 @@ ProcessMonitor::RunningStatus ProcessMonitor::statusForApp(const DesktopAppInfo 
         return status;
     }
 
-    if (app.origin == AppOrigin::AppImage && !app.appImagePath.isEmpty()) {
-        const QString targetAppImg = QDir::cleanPath(app.appImagePath);
-        const QString targetLauncher = !app.appImageRootDir.isEmpty()
-            ? QDir::cleanPath(app.appImageRootDir + QStringLiteral("/launch.sh"))
-            : QString();
-        for (const ProcEntry &proc : m_userProcs) {
-            const bool matchEnv = !proc.appImageEnv.isEmpty() && proc.appImageEnv == targetAppImg;
-            const bool matchExe = !proc.exePathClean.isEmpty() && proc.exePathClean == targetAppImg;
-            bool matchCmd = false;
-            if (!proc.cmdline.isEmpty()) {
-                const QStringList argv = proc.cmdline.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-                const QString arg0 = argv.isEmpty() ? QString() : QDir::cleanPath(argv.at(0));
-                const QString arg1 = argv.size() > 1 ? QDir::cleanPath(argv.at(1)) : QString();
-                matchCmd = (arg0 == targetAppImg)
-                    || (!targetLauncher.isEmpty() && (arg0 == targetLauncher || arg1 == targetLauncher));
-            }
-            if (matchEnv || matchExe || matchCmd) {
-                status.pids.append(proc.pid);
-            }
+    if (app.origin == AppOrigin::AppImage || app.origin == AppOrigin::Hosted) {
+        const QString cacheKey = (app.origin == AppOrigin::AppImage)
+            ? (QStringLiteral("A|") + app.appImagePath + QLatin1Char('|') + app.appImageRootDir)
+            : (QStringLiteral("H|") + QString::number(static_cast<int>(app.hostedKind))
+               + QLatin1Char('|') + app.hostedAppId
+               + QLatin1Char('|') + app.hostedInstallDir
+               + QLatin1Char('|') + app.hostedWinePrefix);
+        if (const auto cached = m_statusCache.constFind(cacheKey); cached != m_statusCache.constEnd()) {
+            return cached.value();
         }
-        status.running = !status.pids.isEmpty();
+
+        QJsonArray procsArr;
+        for (const ProcEntry &entry : m_userProcs) {
+            procsArr.append(procToJson(entry));
+        }
+        QJsonObject req;
+        req.insert(QStringLiteral("procs"), procsArr);
+        req.insert(QStringLiteral("flatpak_pids"), QJsonObject());
+        req.insert(QStringLiteral("app"), appMatchToJson(app));
+
+        const QJsonObject resp = NexoidRust::callJsonObject(&nexoid_proc_status_for_app_json, req);
+        status.running = resp.value(QStringLiteral("running")).toBool();
+        for (const QJsonValue &v : resp.value(QStringLiteral("pids")).toArray()) {
+            status.pids.append(v.toInteger());
+        }
+        m_statusCache.insert(cacheKey, status);
         return status;
     }
 
+    // O(1) fast path for Native / Local apps indexed from the Rust /proc snapshot,
+    // consulting Rust's `is_critical_session_binary` only on actual process hits (cached per snapshot).
     const QString binLow = app.binaryName.toLower();
-    if (binLow.isEmpty() || isCriticalSessionBinary(binLow)) {
+    if (binLow.isEmpty()) {
         return status;
     }
 
-    // O(1) lookup via pre-indexed exe/comm maps (Linux comm is truncated to 15 bytes).
-    if (const auto it = m_exeToPids.constFind(binLow); it != m_exeToPids.constEnd()) {
-        status.pids = it.value();
+    const auto exeIt = m_exeToPids.constFind(binLow);
+    const auto commIt = (binLow.size() <= 15) ? m_commToPids.constFind(binLow) : m_commToPids.constEnd();
+    if (exeIt == m_exeToPids.constEnd() && commIt == m_commToPids.constEnd()) {
+        return status;
     }
-    if (binLow.size() <= 15) {
-        if (const auto it = m_commToPids.constFind(binLow); it != m_commToPids.constEnd()) {
-            for (qint64 pid : it.value()) {
-                if (!status.pids.contains(pid)) {
-                    status.pids.append(pid);
-                }
+
+    const QString cacheKey = QStringLiteral("N|") + binLow;
+    if (const auto cached = m_statusCache.constFind(cacheKey); cached != m_statusCache.constEnd()) {
+        return cached.value();
+    }
+
+    if (isCriticalSessionBinary(binLow)) {
+        m_statusCache.insert(cacheKey, status);
+        return status;
+    }
+
+    if (exeIt != m_exeToPids.constEnd()) {
+        status.pids = exeIt.value();
+    }
+    if (commIt != m_commToPids.constEnd()) {
+        for (qint64 pid : commIt.value()) {
+            if (!status.pids.contains(pid)) {
+                status.pids.append(pid);
             }
         }
     }
 
     status.running = !status.pids.isEmpty();
+    m_statusCache.insert(cacheKey, status);
     return status;
 }
 
@@ -232,7 +294,7 @@ bool ProcessMonitor::closeApplication(const DesktopAppInfo &app,
         const QString flatpakBin = QStandardPaths::findExecutable(QStringLiteral("flatpak"));
         if (flatpakBin.isEmpty()) {
             if (errorMessage) {
-                *errorMessage = QStringLiteral("flatpak executable not found.");
+                *errorMessage = QCoreApplication::translate("ProcessMonitor", "flatpak executable not found.");
             }
             return false;
         }
@@ -242,7 +304,8 @@ bool ProcessMonitor::closeApplication(const DesktopAppInfo &app,
             proc.kill();
             proc.waitForFinished(500);
             if (errorMessage) {
-                *errorMessage = QStringLiteral("Timed out stopping Flatpak %1.").arg(app.flatpakId);
+                *errorMessage = QCoreApplication::translate("ProcessMonitor", "Timed out stopping Flatpak %1.")
+                                    .arg(app.flatpakId);
             }
             return false;
         }
@@ -250,7 +313,7 @@ bool ProcessMonitor::closeApplication(const DesktopAppInfo &app,
             if (errorMessage) {
                 const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
                 *errorMessage = err.isEmpty()
-                    ? QStringLiteral("Failed to stop Flatpak %1.").arg(app.flatpakId)
+                    ? QCoreApplication::translate("ProcessMonitor", "Failed to stop Flatpak %1.").arg(app.flatpakId)
                     : err;
             }
             return false;
@@ -260,7 +323,8 @@ bool ProcessMonitor::closeApplication(const DesktopAppInfo &app,
 
     if (isCriticalSessionBinary(app.binaryName)) {
         if (errorMessage) {
-            *errorMessage = QStringLiteral("Refusing to terminate protected desktop process %1.").arg(app.binaryName);
+            *errorMessage = QCoreApplication::translate("ProcessMonitor", "Refusing to terminate protected desktop process %1.")
+                                .arg(app.binaryName);
         }
         return false;
     }

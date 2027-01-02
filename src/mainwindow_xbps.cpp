@@ -2,6 +2,7 @@
 
 #include "maintenancepanel.h"
 #include "runitservicespanel.h"
+#include "translationengine.h"
 #include "uihelpers.h"
 #include "uisound.h"
 #include "xbpscatalogmodel.h"
@@ -17,6 +18,8 @@
 #include <QDir>
 #include <QEasingCurve>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFontMetrics>
@@ -30,9 +33,11 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QTabWidget>
@@ -40,6 +45,7 @@
 #include <QTime>
 #include <QTimer>
 #include <QTreeView>
+#include <QTreeWidget>
 #include <QUrl>
 #include <QVariantAnimation>
 #include <QVBoxLayout>
@@ -49,20 +55,14 @@
 #include <cmath>
 #include <memory>
 #include <utility>
-#include <memory>
-#include <utility>
 
 using namespace NexoidUi;
 
-void MainWindow::onTabChanged(int index)
+void MainWindow::onTabChanged(int /*index*/)
 {
-    if (index == kTabXbps && !m_xbpsCatalogLoaded && !m_xbpsCatalogThread) {
-        loadXbpsCatalog(false);
-    } else if (index == kTabServices && m_servicesPanel) {
-        m_servicesPanel->ensureLoaded();
-    } else if (index == kTabMaintenance && m_maintenancePanel) {
-        m_maintenancePanel->ensureSystemInfoLoaded();
-    }
+    collapseAllDetailsPanels();
+    updateRescanButtonContext();
+    ensureActiveWorkspaceLoaded();
 }
 
 void MainWindow::stopXbpsCatalogWorker()
@@ -570,6 +570,7 @@ void MainWindow::populateXbpsRepoFilter()
     }
     const int restoreIdx = m_xbpsRepoFilter->findData(keepRepo);
     m_xbpsRepoFilter->setCurrentIndex(restoreIdx >= 0 ? restoreIdx : 0);
+    m_xbpsRepoFilter->updateGeometry();
 }
 
 void MainWindow::updateXbpsSummary()
@@ -637,40 +638,28 @@ void MainWindow::updateXbpsSummary()
                 ? tr("Installed via Nexoid (%1)").arg(nexoidCount)
                 : tr("Installed via Nexoid"));
     }
-    auto setPillStyle = [](QLabel *pill, const QColor &col) {
-        pill->setStyleSheet(
-            QStringLiteral("background-color: rgba(%1, %2, %3, 38);"
-                           " color: %4;"
-                           " border: 1px solid rgba(%1, %2, %3, 145);"
-                           " padding: 2px 8px;"
-                           " border-radius: 5px;")
-                .arg(col.red())
-                .arg(col.green())
-                .arg(col.blue())
-                .arg(col.name()));
-    };
 
     if (onInstalled) {
         const int remChecked = m_xbpsModel->removeCheckedCount();
         const int remAutoDeps = m_xbpsModel->autoRemoveDependencyCount();
         if (remChecked == 0) {
-            setPillStyle(m_xbpsSelectedLabel, m_mutedColor);
+            styleSummaryPill(m_xbpsSelectedLabel, m_mutedColor);
             m_xbpsSelectedLabel->setText(tr("0 selected"));
         } else if (m_xbpsRemoveDepsResolving) {
-            setPillStyle(m_xbpsSelectedLabel, m_infoColor);
+            styleSummaryPill(m_xbpsSelectedLabel, m_infoColor);
             m_xbpsSelectedLabel->setText(tr("%1 to remove (checking deps…)").arg(remChecked));
         } else if (m_xbpsRemoveBlocked) {
-            setPillStyle(m_xbpsSelectedLabel, m_critColor);
+            styleSummaryPill(m_xbpsSelectedLabel, m_critColor);
             m_xbpsSelectedLabel->setText(tr("Blocked by dependencies"));
         } else if (remAutoDeps > 0) {
-            setPillStyle(m_xbpsSelectedLabel, m_critColor);
+            styleSummaryPill(m_xbpsSelectedLabel, m_critColor);
             QString pillText = tr("%1 to remove (+%2 unused deps)").arg(remChecked).arg(remAutoDeps);
             if (m_xbpsQueuedFreedBytes > 0) {
                 pillText += QStringLiteral(" · ") + formatSize(m_xbpsQueuedFreedBytes);
             }
             m_xbpsSelectedLabel->setText(pillText);
         } else {
-            setPillStyle(m_xbpsSelectedLabel, m_critColor);
+            styleSummaryPill(m_xbpsSelectedLabel, m_critColor);
             QString pillText = tr("%1 to remove").arg(remChecked);
             if (m_xbpsQueuedFreedBytes > 0) {
                 pillText += QStringLiteral(" · ") + formatSize(m_xbpsQueuedFreedBytes);
@@ -681,20 +670,20 @@ void MainWindow::updateXbpsSummary()
         const int checked = m_xbpsModel->checkedCount();
         const int autoDeps = m_xbpsModel->autoDependencyCount();
         if (checked == 0) {
-            setPillStyle(m_xbpsSelectedLabel, m_mutedColor);
+            styleSummaryPill(m_xbpsSelectedLabel, m_mutedColor);
             m_xbpsSelectedLabel->setText(tr("0 selected"));
         } else if (m_xbpsDepsResolving) {
-            setPillStyle(m_xbpsSelectedLabel, m_infoColor);
+            styleSummaryPill(m_xbpsSelectedLabel, m_infoColor);
             m_xbpsSelectedLabel->setText(tr("%1 selected (resolving deps…)").arg(checked));
         } else if (autoDeps > 0) {
-            setPillStyle(m_xbpsSelectedLabel, m_normalColor);
+            styleSummaryPill(m_xbpsSelectedLabel, m_normalColor);
             QString pillText = tr("%1 selected (+%2 deps)").arg(checked).arg(autoDeps);
             if (m_xbpsQueuedDownloadBytes > 0) {
                 pillText += QStringLiteral(" · ") + formatSize(m_xbpsQueuedDownloadBytes);
             }
             m_xbpsSelectedLabel->setText(pillText);
         } else {
-            setPillStyle(m_xbpsSelectedLabel, m_normalColor);
+            styleSummaryPill(m_xbpsSelectedLabel, m_normalColor);
             QString pillText = tr("%1 selected").arg(checked);
             if (m_xbpsQueuedDownloadBytes > 0) {
                 pillText += QStringLiteral(" · ") + formatSize(m_xbpsQueuedDownloadBytes);
@@ -984,7 +973,25 @@ void MainWindow::onXbpsCurrentRowChanged()
             m_xbpsDetailsSummaryLabel->setText(QStringLiteral("%1 · %2").arg(cur->pkgver, cur->repoLabel));
             m_xbpsDetailsSummaryLabel->setToolTip(cur->repoUrl);
         }
-        m_xbpsDetailsDescLabel->setText(cur->shortDesc);
+        QString previewDesc = cur->shortDesc;
+        QString previewTip;
+        if (m_autoTranslateAppImages && !previewDesc.trimmed().isEmpty()) {
+            const bool wantEs = (m_language == QLatin1String("es_ES"));
+            const QString targetLang = wantEs ? QStringLiteral("es") : QStringLiteral("en");
+            const QString srcLang = TranslationEngine::detectLanguage(
+                previewDesc, wantEs ? QStringLiteral("en") : QStringLiteral("es"));
+            if (srcLang != targetLang) {
+                const TranslationOutcome cached = TranslationEngine::lookupCached(previewDesc, srcLang, targetLang);
+                if (cached.ok && !cached.text.isEmpty()) {
+                    if (cached.text.compare(previewDesc, Qt::CaseInsensitive) != 0) {
+                        previewTip = previewDesc;
+                    }
+                    previewDesc = cached.text;
+                }
+            }
+        }
+        m_xbpsDetailsDescLabel->setText(previewDesc);
+        m_xbpsDetailsDescLabel->setToolTip(previewTip);
         if (m_xbpsPillOrigin) {
             m_xbpsPillOrigin->hide();
         }
@@ -996,18 +1003,9 @@ void MainWindow::onXbpsCurrentRowChanged()
         m_xbpsPillLicense->hide();
         m_xbpsPillArch->hide();
         m_xbpsPillDeps->hide();
-        m_xbpsPillRepo->setStyleSheet(
-            QStringLiteral("background-color: rgba(%1, %2, %3, 38);"
-                           " color: %4;"
-                           " border: 1px solid rgba(%1, %2, %3, 145);"
-                           " padding: 2px 8px;"
-                           " border-radius: 5px;")
-                .arg(m_mutedColor.red())
-                .arg(m_mutedColor.green())
-                .arg(m_mutedColor.blue())
-                .arg(m_mutedColor.name()));
+        styleSummaryPill(m_xbpsPillRepo, m_mutedColor);
         m_xbpsPillRepo->setText(tr("Loading metadata…"));
-        m_xbpsPillRepo->setToolTip(cur->repoUrl);
+        m_xbpsPillRepo->setToolTip(QString());
         m_xbpsPillRepo->show();
         if (m_xbpsDetailsBody) {
             m_xbpsDetailsBody->setVisible(m_xbpsDetailsExpanded);
@@ -1082,35 +1080,91 @@ void MainWindow::renderXbpsDetails(const XbpsPackageEntry &entry, const XbpsPack
         repoCol = dark ? QColor(QStringLiteral("#ff7b86")) : m_critColor;
     }
 
-    auto setPill = [](QLabel *pill, const QColor &col, const QString &text, const QString &tip = QString()) {
+    auto setPill = [](QLabel *pill, const QColor &col, const QString &text) {
         if (text.isEmpty()) {
             pill->hide();
             return;
         }
-        pill->setStyleSheet(
-            QStringLiteral("background-color: rgba(%1, %2, %3, 38);"
-                           " color: %4;"
-                           " border: 1px solid rgba(%1, %2, %3, 145);"
-                           " padding: 2px 8px;"
-                           " border-radius: 5px;")
-                .arg(col.red())
-                .arg(col.green())
-                .arg(col.blue())
-                .arg(col.name()));
+        styleSummaryPill(pill, col);
         pill->setText(text);
-        pill->setToolTip(tip);
+        pill->setToolTip(QString());
         pill->show();
     };
 
-    m_xbpsDetailsDescLabel->setText(!details.shortDesc.isEmpty() ? details.shortDesc : entry.shortDesc);
+    const QString rawDesc = !details.shortDesc.isEmpty() ? details.shortDesc : entry.shortDesc;
+    QString displayedDesc = rawDesc;
+    QString descTooltip;
+
+    // Dynamic bidirectional EN <-> ES package description translation with local DB caching.
+    if (m_autoTranslateAppImages && !rawDesc.trimmed().isEmpty()) {
+        const bool wantEs = (m_language == QLatin1String("es_ES"));
+        const QString targetLang = wantEs ? QStringLiteral("es") : QStringLiteral("en");
+        const QString srcLang = TranslationEngine::detectLanguage(
+            rawDesc, wantEs ? QStringLiteral("en") : QStringLiteral("es"));
+        if (srcLang != targetLang) {
+            const TranslationOutcome cached = TranslationEngine::lookupCached(rawDesc, srcLang, targetLang);
+            if (cached.ok && !cached.text.isEmpty()) {
+                displayedDesc = cached.text;
+                if (displayedDesc.compare(rawDesc, Qt::CaseInsensitive) != 0) {
+                    descTooltip = rawDesc;
+                }
+            } else if (QGuiApplication::platformName() != QLatin1String("offscreen")) {
+                const QString reqKey = entry.name + QLatin1Char('|') + entry.repoUrl + QLatin1Char('|') + targetLang;
+                if (!m_xbpsDescTranslatingKeys.contains(reqKey)) {
+                    m_xbpsDescTranslatingKeys.insert(reqKey);
+                    const QString pkgName = entry.name;
+                    const QString repoUrl = entry.repoUrl;
+                    const QString srcText = rawDesc;
+                    QPointer<MainWindow> guard(this);
+                    QThread *worker = QThread::create(
+                        [guard, reqKey, pkgName, repoUrl, srcText, srcLang, targetLang]() {
+                            const TranslationOutcome translated = TranslationEngine::translate(
+                                srcText, srcLang, targetLang, true);
+                            if (!guard) {
+                                return;
+                            }
+                            QMetaObject::invokeMethod(
+                                guard,
+                                [guard, reqKey, pkgName, repoUrl, srcText, targetLang, translated]() {
+                                    if (!guard) {
+                                        return;
+                                    }
+                                    guard->m_xbpsDescTranslatingKeys.remove(reqKey);
+                                    if (!translated.ok || translated.text.isEmpty()) {
+                                        return;
+                                    }
+                                    const QString curTarget = (guard->m_language == QLatin1String("es_ES"))
+                                        ? QStringLiteral("es")
+                                        : QStringLiteral("en");
+                                    if (curTarget != targetLang) {
+                                        return;
+                                    }
+                                    const XbpsPackageEntry *cur = guard->currentXbpsEntry();
+                                    if (!cur || cur->name != pkgName || cur->repoUrl != repoUrl) {
+                                        return;
+                                    }
+                                    if (guard->m_xbpsDetailsDescLabel) {
+                                        guard->m_xbpsDetailsDescLabel->setText(translated.text);
+                                        if (translated.text.compare(srcText, Qt::CaseInsensitive) != 0) {
+                                            guard->m_xbpsDetailsDescLabel->setToolTip(srcText);
+                                        }
+                                    }
+                                },
+                                Qt::QueuedConnection);
+                        });
+                    trackWorkerThread(worker);
+                    worker->start();
+                }
+            }
+        }
+    }
+
+    m_xbpsDetailsDescLabel->setText(displayedDesc);
+    m_xbpsDetailsDescLabel->setToolTip(descTooltip);
 
     if (m_xbpsPillOrigin) {
         if (entry.installed && m_xbpsModel && m_xbpsModel->isInstalledByNexoid(entry.name)) {
-            const QString when = XbpsInstallHistory::formatDisplayDate(m_xbpsModel->nexoidInstalledAtIso(entry.name));
-            setPill(m_xbpsPillOrigin,
-                    m_brandAccent,
-                    tr("Installed via Nexoid"),
-                    when.isEmpty() ? tr("Installed via Nexoid") : tr("Installed via Nexoid on %1").arg(when));
+            setPill(m_xbpsPillOrigin, m_brandAccent, tr("Installed via Nexoid"));
         } else {
             m_xbpsPillOrigin->hide();
         }
@@ -1123,10 +1177,7 @@ void MainWindow::renderXbpsDetails(const XbpsPackageEntry &entry, const XbpsPack
             if (entry.requiredBy.size() > 2) {
                 reqText += tr(" (+%1 more)").arg(entry.requiredBy.size() - 2);
             }
-            setPill(m_xbpsPillRequiredBy,
-                    m_critColor,
-                    tr("Required by: %1").arg(reqText),
-                    entry.requiredBy.join(QLatin1Char('\n')));
+            setPill(m_xbpsPillRequiredBy, m_critColor, tr("Required by: %1").arg(reqText));
         } else {
             m_xbpsPillRequiredBy->hide();
         }
@@ -1144,14 +1195,12 @@ void MainWindow::renderXbpsDetails(const XbpsPackageEntry &entry, const XbpsPack
     }
     setPill(m_xbpsPillLicense,
             licCol,
-            licDisplay.isEmpty() ? QString() : tr("License: %1").arg(licDisplay),
-            details.license);
+            licDisplay.isEmpty() ? QString() : tr("License: %1").arg(licDisplay));
     setPill(m_xbpsPillArch,
             archCol,
             details.architecture.isEmpty() ? QString() : tr("Arch: %1").arg(details.architecture));
 
-    const QString repoText = !details.repository.isEmpty() ? details.repository : entry.repoUrl;
-    setPill(m_xbpsPillRepo, repoCol, tr("Repository: %1").arg(entry.repoLabel), repoText);
+    setPill(m_xbpsPillRepo, repoCol, tr("Repository: %1").arg(entry.repoLabel));
 
     if (!details.runDepends.isEmpty()) {
         constexpr int kMaxDepsPillWidth = 300;
@@ -1166,10 +1215,7 @@ void MainWindow::renderXbpsDetails(const XbpsPackageEntry &entry, const XbpsPack
                                                  Qt::ElideRight,
                                                  kMaxDepsPillWidth - kDepsPillPadding);
         m_xbpsPillDeps->setMaximumWidth(kMaxDepsPillWidth);
-        setPill(m_xbpsPillDeps,
-                depCol,
-                elidedText,
-                details.runDepends.join(QLatin1Char('\n')));
+        setPill(m_xbpsPillDeps, depCol, elidedText);
     } else {
         m_xbpsPillDeps->hide();
     }
@@ -1428,6 +1474,7 @@ bool MainWindow::confirmXbpsInstallDialog(const XbpsInstallPlan &plan, bool *syn
 
     auto *title = new QLabel(titleText, &dialog);
     title->setFont(titleFont);
+    title->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(m_infoColor.name()));
     fixWrappedHeight(title, headerTextW);
     headerCol->addWidget(title, 0, Qt::AlignLeft);
 
@@ -1568,6 +1615,13 @@ bool MainWindow::confirmXbpsInstallDialog(const XbpsInstallPlan &plan, bool *syn
     btnRow->setSpacing(8);
     btnRow->addStretch(1);
 
+    auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
+    cancelBtn->setIconSize(QSize(16, 16));
+    cancelBtn->setMinimumHeight(30);
+    cancelBtn->setDefault(true);
+    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
+    btnRow->addWidget(cancelBtn);
+
     auto *confirmBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")),
                                        tr("Install"),
                                        &dialog);
@@ -1576,13 +1630,6 @@ bool MainWindow::confirmXbpsInstallDialog(const XbpsInstallPlan &plan, bool *syn
     confirmBtn->setEnabled(!plan.blockedByError);
     connect(confirmBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
     btnRow->addWidget(confirmBtn);
-
-    auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
-    cancelBtn->setIconSize(QSize(16, 16));
-    cancelBtn->setMinimumHeight(30);
-    cancelBtn->setDefault(true);
-    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
-    btnRow->addWidget(cancelBtn);
 
     pinConfirmDialogButtons(dialog, btnRow);
     fitDialogToContent(dialog, dialogWidth);
@@ -2148,6 +2195,13 @@ bool MainWindow::confirmXbpsRemoveDialog(const XbpsRemovePlan &initialPlan, Xbps
     btnRow->setSpacing(8);
     btnRow->addStretch(1);
 
+    auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
+    cancelBtn->setIconSize(QSize(16, 16));
+    cancelBtn->setMinimumHeight(30);
+    cancelBtn->setDefault(true);
+    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
+    btnRow->addWidget(cancelBtn);
+
     auto *confirmBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")),
                                        tr("Remove"),
                                        &dialog);
@@ -2155,13 +2209,6 @@ bool MainWindow::confirmXbpsRemoveDialog(const XbpsRemovePlan &initialPlan, Xbps
     confirmBtn->setMinimumHeight(30);
     connect(confirmBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
     btnRow->addWidget(confirmBtn);
-
-    auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
-    cancelBtn->setIconSize(QSize(16, 16));
-    cancelBtn->setMinimumHeight(30);
-    cancelBtn->setDefault(true);
-    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
-    btnRow->addWidget(cancelBtn);
     pinConfirmDialogButtons(dialog, btnRow);
 
     auto populatePreview = [&](const XbpsRemovePlan &plan) {

@@ -144,6 +144,7 @@ private:
     bool m_filterByRepo = false;
     bool m_searchMatchesNexoid = false;
     bool m_searchMatchesConflict = false;
+    bool m_searchMatchesExplicit = false;
     bool m_hideDevLib = false;
     bool m_onlyNexoidInstalled = false;
 };

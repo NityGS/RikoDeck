@@ -9,6 +9,8 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 
+#include <algorithm>
+
 QString XbpsInstallHistory::defaultStoragePath()
 {
     const QString dataBase = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);

@@ -46,6 +46,7 @@ public:
     void ensureLoaded();
     void refreshIfLoaded();
     void focusSearch();
+    void collapseDetails();
     void setHideTemplates(bool hide);
     void setAllowProtectedServices(bool allow);
     void setSkipConfirmDialogs(bool skip);
@@ -62,6 +63,7 @@ signals:
     void sudoPasswordRequested(const QString &actionDescription, QString *passwordOut, bool *acceptedOut);
     void activityLogRequested(int level, const QString &category, const QString &message);
     void loadingStateChanged(bool active, const QString &subtitle);
+    void alertsCountChanged(int alertCount);
 
 private slots:
     void onRefreshClicked();
@@ -157,6 +159,7 @@ private:
     QLabel *m_detailsSummaryLabel = nullptr;
     QWidget *m_detailsBody = nullptr;
     QTabWidget *m_detailsTabs = nullptr;
+    bool m_detailsResizePending = false;
 
     // Details sub-tab 0: Overview
     QWidget *m_scriptsPage = nullptr;

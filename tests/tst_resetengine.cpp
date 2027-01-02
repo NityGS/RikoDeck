@@ -139,6 +139,7 @@ private slots:
         touchFile(stateDir + QStringLiteral("/nexoidstaterc"), "[State]\n");
         touchFile(dataDir + QStringLiteral("/nexoid/maintenance-db.json"), "{}");
         touchFile(dataDir + QStringLiteral("/nexoid/xbps-installed.json"), "{}");
+        touchFile(dataDir + QStringLiteral("/nexoid/translations-db.json"), "{\"schemaVersion\":1,\"entries\":[]}");
         touchFile(cacheDir + QStringLiteral("/nexoid/cue.wav"), "wav");
         touchFile(dataDir + QStringLiteral("/applications/nexoid-appimage-obsidian.desktop"),
                   "[Desktop Entry]\nName=Obsidian\nX-Nexoid-AppImage=true\n");
@@ -155,11 +156,18 @@ private slots:
         const QVector<NexoidResetTarget> targets = ResetEngine::collectNexoidFactoryResetTargets(
             cfgDir, dataDir, cacheDir, stateDir, homeDir, appImgDir);
 
-        QCOMPARE(targets.size(), 7);
+        QCOMPARE(targets.size(), 8);
+        bool sawTranslationsDb = false;
+        for (const NexoidResetTarget &t : targets) {
+            if (t.path.endsWith(QStringLiteral("/nexoid/translations-db.json"))) {
+                sawTranslationsDb = true;
+            }
+        }
+        QVERIFY(sawTranslationsDb);
 
         const NexoidFactoryResetReport report = ResetEngine::executeNexoidFactoryReset(targets);
         QCOMPARE(report.failedCount, 0);
-        QCOMPARE(report.removedCount, 7);
+        QCOMPARE(report.removedCount, 8);
         QVERIFY(report.desktopFilesRemoved);
         QVERIFY(report.appImagesRootRemoved);
 
@@ -176,6 +184,48 @@ private slots:
         QVERIFY(QFileInfo::exists(cfgDir + QStringLiteral("/kwinrc")));
         QVERIFY(QFileInfo::exists(dataDir + QStringLiteral("/applications/astreon.desktop")));
         QVERIFY(QFileInfo::exists(homeDir + QStringLiteral("/Documents/notes.txt")));
+    }
+
+    void factoryResetCanPreserveTranslationsDatabase()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString base = temp.path();
+        const QString homeDir = base + QStringLiteral("/home");
+        const QString cfgDir = homeDir + QStringLiteral("/.config");
+        const QString dataDir = homeDir + QStringLiteral("/.local/share");
+        const QString cacheDir = homeDir + QStringLiteral("/.cache");
+        const QString stateDir = homeDir + QStringLiteral("/.local/state");
+        const QString appImgDir = base + QStringLiteral("/nexoidappimg");
+
+        auto touchFile = [](const QString &path, const QByteArray &data = "x") {
+            QDir().mkpath(QFileInfo(path).path());
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(data);
+        };
+
+        touchFile(cfgDir + QStringLiteral("/nexoidrc"), "[MainWindow]\nLanguage=es_ES\n");
+        touchFile(dataDir + QStringLiteral("/nexoid/maintenance-db.json"), "{}");
+        touchFile(dataDir + QStringLiteral("/nexoid/xbps-installed.json"), "{}");
+        touchFile(dataDir + QStringLiteral("/nexoid/translations-db.json"),
+                  "{\"schemaVersion\":1,\"entries\":[{\"src\":\"en\",\"dst\":\"es\",\"source\":\"Hi\",\"target\":\"Hola\"}]}");
+
+        const QVector<NexoidResetTarget> targets = ResetEngine::collectNexoidFactoryResetTargets(
+            cfgDir, dataDir, cacheDir, stateDir, homeDir, appImgDir, false);
+
+        for (const NexoidResetTarget &t : targets) {
+            QVERIFY(!t.path.endsWith(QStringLiteral("/nexoid/translations-db.json")));
+            QVERIFY(t.path != QDir::cleanPath(dataDir + QStringLiteral("/nexoid")));
+        }
+
+        const NexoidFactoryResetReport report = ResetEngine::executeNexoidFactoryReset(targets);
+        QCOMPARE(report.failedCount, 0);
+        QVERIFY(!QFileInfo::exists(cfgDir + QStringLiteral("/nexoidrc")));
+        QVERIFY(!QFileInfo::exists(dataDir + QStringLiteral("/nexoid/maintenance-db.json")));
+        QVERIFY(!QFileInfo::exists(dataDir + QStringLiteral("/nexoid/xbps-installed.json")));
+        // Translation DB is preserved when unchecked!
+        QVERIFY(QFileInfo::exists(dataDir + QStringLiteral("/nexoid/translations-db.json")));
     }
 };
 

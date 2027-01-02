@@ -28,6 +28,7 @@ struct XbpsPackageEntry {
     QString repoLabel;  // Friendly host repo label
     QString repoUrl;    // Exact host repo URL
     bool installed = false;
+    bool explicitInstall = false;
     bool isDevOrLib = false;
     QStringList requiredBy; // Installed packages that depend on this package (removal causes dependency conflict)
 };
@@ -158,7 +159,6 @@ public:
     XbpsProgressInfo makeStageUpdate(XbpsProgressStage stage,
                                      const QString &pkg = QString(),
                                      int phaseIndex = 0);
-    int lastPercent() const { return m_lastPercent; }
 
     static QString stripAnsiSequences(const QString &text);
     static QString extractPkgVerFromArchiveName(const QString &fileName);

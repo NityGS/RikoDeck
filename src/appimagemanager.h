@@ -160,10 +160,6 @@ public:
     static QStringList normalizeKdeCategories(const QString &raw);
     static QString detectDescriptionLanguage(const QString &text, const QString &fallbackLang = QStringLiteral("en"));
     static TranslationResult parseTranslateApiResponse(const QByteArray &json);
-    static TranslationResult translateDescriptionDetailed(const QString &text,
-                                                        const QString &sourceLang,
-                                                        const QString &targetLang,
-                                                        int timeoutMs = 5000);
     static void populateBilingualComments(QString &commentEn,
                                           QString &commentEs,
                                           const QString &authorLang = QString(),

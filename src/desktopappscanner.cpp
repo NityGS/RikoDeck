@@ -1,6 +1,7 @@
 #include "desktopappscanner.h"
 
 #include "appimagemanager.h"
+#include "hostedappengine.h"
 #include "uninstallengine.h"
 
 #include <QDir>
@@ -748,6 +749,11 @@ bool DesktopAppScanner::parseDesktopFile(const QString &filePath,
         info.origin = defaultOrigin;
     }
 
+    // Reclassify launcher-hosted / wrapper-launched apps (Steam games, Lutris, Heroic,
+    // Bottles, Prism Launcher instances, browser PWAs, Wine shortcuts, URI shortcuts)
+    // so they are never misattributed to their parent launcher's XBPS/Flatpak package.
+    HostedAppEngine::detectAndClassify(info);
+
     if (out) {
         *out = info;
     }
@@ -814,7 +820,10 @@ QVector<DesktopAppInfo> DesktopAppScanner::scan(
             claimedDesktopIds.insert(desktopId);
 
             // Refine XBPS vs Local ownership using real XBPS database when scanning live system.
-            if (checkXbps && info.origin != AppOrigin::Flatpak && info.origin != AppOrigin::AppImage) {
+            if (checkXbps
+                && info.origin != AppOrigin::Flatpak
+                && info.origin != AppOrigin::AppImage
+                && info.origin != AppOrigin::Hosted) {
                 QString ownerPkgVer = xbpsDesktopOwners.value(QDir::cleanPath(info.desktopFilePath));
                 const bool binaryIsLocalInstall =
                     !info.resolvedBinaryPath.isEmpty()
@@ -995,10 +1004,17 @@ QVector<DesktopAppInfo> DesktopAppScanner::scan(
     QVector<DesktopAppInfo> deduped;
     QSet<QString> seenSignatures;
     for (const DesktopAppInfo &app : results) {
-        const QString sig = app.origin == AppOrigin::Flatpak
-            ? QStringLiteral("flatpak:") + app.flatpakId.toLower()
-            : QStringLiteral("bin:") + app.binaryName.toLower() + QLatin1Char('|') + app.execRaw.trimmed();
-        if (!app.binaryName.isEmpty() && seenSignatures.contains(sig)) {
+        QString sig;
+        if (app.origin == AppOrigin::Flatpak) {
+            sig = QStringLiteral("flatpak:") + app.flatpakId.toLower();
+        } else if (app.origin == AppOrigin::Hosted) {
+            sig = QStringLiteral("hosted:%1:%2:%3")
+                      .arg(static_cast<int>(app.hostedKind))
+                      .arg(app.hostedAppId.toLower(), app.desktopId.toLower());
+        } else {
+            sig = QStringLiteral("bin:") + app.binaryName.toLower() + QLatin1Char('|') + app.execRaw.trimmed();
+        }
+        if ((!app.binaryName.isEmpty() || app.origin == AppOrigin::Hosted) && seenSignatures.contains(sig)) {
             continue;
         }
         seenSignatures.insert(sig);

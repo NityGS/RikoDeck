@@ -1,19 +1,17 @@
 #include "appimagemanager.h"
+#include "rustbridge.h"
+#include "translationengine.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
-#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
@@ -22,12 +20,11 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTextStream>
-#include <QTimer>
-#include <QUrl>
-#include <QUrlQuery>
 
 #include <algorithm>
 #include <cerrno>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <unistd.h>
@@ -36,7 +33,6 @@ namespace
 {
 constexpr qint64 kCopyChunkBytes = 256 * 1024;
 constexpr qint64 kMaxIconBytes = 4 * 1024 * 1024;
-constexpr qint64 kMaxSquashFsScanBytes = 2 * 1024 * 1024;
 
 QString cleanAbs(const QString &path)
 {
@@ -58,34 +54,20 @@ QString shellSingleQuote(const QString &value)
     return QLatin1Char('\'') + escaped + QLatin1Char('\'');
 }
 
-quint16 readLe16(const QByteArray &buf, int offset)
-{
-    return static_cast<quint16>(static_cast<unsigned char>(buf.at(offset)))
-           | (static_cast<quint16>(static_cast<unsigned char>(buf.at(offset + 1))) << 8);
-}
-
-quint64 readLe64(const QByteArray &buf, int offset)
-{
-    quint64 v = 0;
-    for (int i = 0; i < 8; ++i) {
-        v |= static_cast<quint64>(static_cast<unsigned char>(buf.at(offset + i))) << (i * 8);
-    }
-    return v;
-}
-
 bool isValidPngBytes(const QByteArray &data)
 {
-    static const QByteArray sig("\x89PNG\r\n\x1a\n", 8);
-    return data.size() >= 24 && data.startsWith(sig);
+    return nexoid_appimg_detect_icon(
+               reinterpret_cast<const std::uint8_t *>(data.constData()),
+               static_cast<std::size_t>(data.size()))
+           == 1;
 }
 
 bool isValidSvgBytes(const QByteArray &data)
 {
-    if (data.size() < 16) {
-        return false;
-    }
-    const QByteArray head = data.left(4096).toLower();
-    return head.contains("<svg");
+    return nexoid_appimg_detect_icon(
+               reinterpret_cast<const std::uint8_t *>(data.constData()),
+               static_cast<std::size_t>(data.size()))
+           == 2;
 }
 
 QString extractFieldCodeFromExec(const QString &execLine)
@@ -507,7 +489,9 @@ bool AppImageManager::initializeRootDir(const QString &sudoPassword,
     // Try unprivileged creation first (works in tests or when parent is user-writable).
     if (!rootDirExists() && QDir().mkpath(m_rootDir) && rootDirReady()) {
         if (logLinesOut) {
-            logLinesOut->append(QStringLiteral("  Created AppImage root directory: %1").arg(m_rootDir));
+            logLinesOut->append(
+                QCoreApplication::translate("AppImageManager", "  Created AppImage root directory: %1")
+                    .arg(m_rootDir));
         }
         return true;
     }
@@ -550,8 +534,9 @@ bool AppImageManager::initializeRootDir(const QString &sudoPassword,
     }
 
     if (logLinesOut) {
-        logLinesOut->append(QStringLiteral("  Initialized %1 (owned by uid:gid %2, mode 0755).")
-                                .arg(m_rootDir, ownerSpec));
+        logLinesOut->append(
+            QCoreApplication::translate("AppImageManager", "  Initialized %1 (owned by uid:gid %2, mode 0755).")
+                .arg(m_rootDir, ownerSpec));
     }
     return rootDirReady();
 }
@@ -591,94 +576,34 @@ bool AppImageManager::isValidAppImageFile(const QString &filePath,
     if (typeOut) {
         *typeOut = 0;
     }
-    const QFileInfo fi(filePath);
-    if (!fi.exists() || !fi.isFile()) {
-        if (errorOut) {
-            *errorOut = QCoreApplication::translate("AppImageManager", "File does not exist or is not a regular file.");
-        }
-        return false;
-    }
-    if (fi.size() < 64) {
-        if (errorOut) {
-            *errorOut = QCoreApplication::translate("AppImageManager", "File is too small to be a valid AppImage.");
-        }
-        return false;
-    }
 
-    QFile file(filePath);
-    if (!file.open(QIODevice::ReadOnly)) {
-        if (errorOut) {
-            *errorOut = QCoreApplication::translate("AppImageManager", "Could not open file for reading.");
-        }
-        return false;
-    }
-
-    const QByteArray header = file.read(64);
-    if (header.size() < 64
-        || header.at(0) != 0x7f || header.at(1) != 'E' || header.at(2) != 'L' || header.at(3) != 'F') {
-        if (errorOut) {
-            *errorOut = QCoreApplication::translate(
-                "AppImageManager",
-                "Selected file is not a valid AppImage (missing ELF executable header).");
-        }
-        return false;
-    }
-
-    // Standard AppImage Type 2 magic at offset 8: "AI\x02"
-    if (header.at(8) == 'A' && header.at(9) == 'I' && header.at(10) == 0x02) {
+    QJsonObject req;
+    req.insert(QStringLiteral("path"), filePath);
+    const QJsonObject resp = NexoidRust::callJsonObject(&nexoid_appimg_validate_json, req);
+    if (resp.value(QStringLiteral("valid")).toBool()) {
         if (typeOut) {
-            *typeOut = 2;
+            *typeOut = resp.value(QStringLiteral("appimage_type")).toInt();
         }
         return true;
-    }
-    // Legacy AppImage Type 1 magic at offset 8: "AI\x01"
-    if (header.at(8) == 'A' && header.at(9) == 'I' && header.at(10) == 0x01) {
-        if (typeOut) {
-            *typeOut = 1;
-        }
-        return true;
-    }
-
-    // Fallback for custom Type 2 AppImage runtimes (e.g. go-appimage) that omit AI\x02:
-    // verify SquashFS superblock ("hsqs" / "sqsh") right after the ELF section headers.
-    if (header.at(4) == 2 && header.at(5) == 1) {
-        const quint64 shoff = readLe64(header, 40);
-        const quint16 shentsize = readLe16(header, 58);
-        const quint16 shnum = readLe16(header, 60);
-        const quint64 fileBytes = static_cast<quint64>(fi.size());
-        const quint64 tableBytes = static_cast<quint64>(shentsize) * static_cast<quint64>(shnum);
-        if (shoff <= fileBytes && tableBytes <= fileBytes - shoff) {
-            const quint64 elfEnd = shoff + tableBytes;
-            if (elfEnd >= 64 && elfEnd <= fileBytes - 4) {
-                if (file.seek(static_cast<qint64>(elfEnd))) {
-                    const QByteArray sqMagic = file.read(4);
-                    if (sqMagic == QByteArrayLiteral("hsqs") || sqMagic == QByteArrayLiteral("sqsh")) {
-                        if (typeOut) {
-                            *typeOut = 2;
-                        }
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-
-    // Last-resort check for .AppImage files with embedded SquashFS superblock near header.
-    if (fi.fileName().endsWith(QStringLiteral(".appimage"), Qt::CaseInsensitive)) {
-        file.seek(0);
-        const QByteArray headBuf = file.read(qMin<qint64>(fi.size(), kMaxSquashFsScanBytes));
-        if (headBuf.contains("hsqs") || headBuf.contains("sqsh")) {
-            if (typeOut) {
-                *typeOut = 2;
-            }
-            return true;
-        }
     }
 
     if (errorOut) {
-        *errorOut = QCoreApplication::translate(
-            "AppImageManager",
-            "Selected ELF file does not contain a recognized AppImage signature or SquashFS payload.");
+        const QString errKind = resp.value(QStringLiteral("error_kind")).toString();
+        if (errKind == QLatin1String("not_regular_file")) {
+            *errorOut = QCoreApplication::translate("AppImageManager", "File does not exist or is not a regular file.");
+        } else if (errKind == QLatin1String("too_small")) {
+            *errorOut = QCoreApplication::translate("AppImageManager", "File is too small to be a valid AppImage.");
+        } else if (errKind == QLatin1String("open_failed")) {
+            *errorOut = QCoreApplication::translate("AppImageManager", "Could not open file for reading.");
+        } else if (errKind == QLatin1String("missing_elf_header")) {
+            *errorOut = QCoreApplication::translate(
+                "AppImageManager",
+                "Selected file is not a valid AppImage (missing ELF executable header).");
+        } else {
+            *errorOut = QCoreApplication::translate(
+                "AppImageManager",
+                "Selected ELF file does not contain a recognized AppImage signature or SquashFS payload.");
+        }
     }
     return false;
 }
@@ -900,189 +825,19 @@ QString AppImageManager::sanitizeCategories(const QString &raw)
 
 QString AppImageManager::detectDescriptionLanguage(const QString &text, const QString &fallbackLang)
 {
-    const QString cleaned = sanitizeSingleLine(text);
-    if (cleaned.isEmpty()) {
-        return fallbackLang;
-    }
-
-    int esScore = 0;
-    int enScore = 0;
-
-    // Strong Spanish character markers (accents, ñ, inverted punctuation).
-    static const QString esChars = QStringLiteral("áéíóúñüÁÉÍÓÚÑÜ¿¡");
-    for (const QChar c : cleaned) {
-        if (esChars.contains(c)) {
-            esScore += 3;
-        }
-    }
-
-    static const QSet<QString> esWords = {
-        QStringLiteral("de"), QStringLiteral("del"), QStringLiteral("la"), QStringLiteral("las"),
-        QStringLiteral("el"), QStringLiteral("los"), QStringLiteral("un"), QStringLiteral("una"),
-        QStringLiteral("unos"), QStringLiteral("unas"), QStringLiteral("y"), QStringLiteral("o"),
-        QStringLiteral("en"), QStringLiteral("para"), QStringLiteral("por"), QStringLiteral("con"),
-        QStringLiteral("sin"), QStringLiteral("sobre"), QStringLiteral("entre"), QStringLiteral("desde"),
-        QStringLiteral("su"), QStringLiteral("sus"), QStringLiteral("tu"), QStringLiteral("tus"),
-        QStringLiteral("más"), QStringLiteral("mas"), QStringLiteral("muy"), QStringLiteral("como"),
-        QStringLiteral("que"), QStringLiteral("es"), QStringLiteral("son"),
-        QStringLiteral("cliente"), QStringLiteral("nativo"), QStringLiteral("nativa"),
-        QStringLiteral("ligero"), QStringLiteral("ligera"), QStringLiteral("rápido"), QStringLiteral("rapido"),
-        QStringLiteral("rápida"), QStringLiteral("rapida"), QStringLiteral("aplicación"), QStringLiteral("aplicacion"),
-        QStringLiteral("gestor"), QStringLiteral("navegador"), QStringLiteral("reproductor"),
-        QStringLiteral("herramienta"), QStringLiteral("herramientas"), QStringLiteral("visor"),
-        QStringLiteral("sistema"), QStringLiteral("escritorio"), QStringLiteral("archivo"),
-        QStringLiteral("archivos"), QStringLiteral("carpeta"), QStringLiteral("carpetas"),
-        QStringLiteral("configuración"), QStringLiteral("configuracion"), QStringLiteral("datos"),
-        QStringLiteral("código"), QStringLiteral("codigo"), QStringLiteral("texto"),
-        QStringLiteral("imagen"), QStringLiteral("imágenes"), QStringLiteral("imagenes"),
-        QStringLiteral("vídeo"), QStringLiteral("música"), QStringLiteral("musica"),
-        QStringLiteral("juegos"), QStringLiteral("notas"), QStringLiteral("mensajería"),
-        QStringLiteral("correo"), QStringLiteral("seguro"), QStringLiteral("privado"),
-        QStringLiteral("gratuito"), QStringLiteral("libre"), QStringLiteral("abierto"),
-        QStringLiteral("sencillo"), QStringLiteral("potente"), QStringLiteral("moderno"),
-        QStringLiteral("completo"), QStringLiteral("fácil"), QStringLiteral("facil"),
-        QStringLiteral("usar"), QStringLiteral("ver"), QStringLiteral("crear"),
-        QStringLiteral("editar"), QStringLiteral("administrar"), QStringLiteral("gestionar"),
-        QStringLiteral("organizar"), QStringLiteral("descargar"), QStringLiteral("limpiar"),
-        QStringLiteral("instalar"), QStringLiteral("actualizar"),
-    };
-
-    static const QSet<QString> enWords = {
-        QStringLiteral("the"), QStringLiteral("a"), QStringLiteral("an"), QStringLiteral("and"),
-        QStringLiteral("or"), QStringLiteral("of"), QStringLiteral("for"), QStringLiteral("with"),
-        QStringLiteral("without"), QStringLiteral("to"), QStringLiteral("in"), QStringLiteral("on"),
-        QStringLiteral("from"), QStringLiteral("by"), QStringLiteral("at"), QStringLiteral("your"),
-        QStringLiteral("its"), QStringLiteral("their"), QStringLiteral("this"), QStringLiteral("that"),
-        QStringLiteral("is"), QStringLiteral("are"), QStringLiteral("fast"), QStringLiteral("lightweight"),
-        QStringLiteral("native"), QStringLiteral("client"), QStringLiteral("app"), QStringLiteral("application"),
-        QStringLiteral("manager"), QStringLiteral("browser"), QStringLiteral("player"), QStringLiteral("tool"),
-        QStringLiteral("tools"), QStringLiteral("viewer"), QStringLiteral("system"), QStringLiteral("desktop"),
-        QStringLiteral("file"), QStringLiteral("files"), QStringLiteral("folder"), QStringLiteral("folders"),
-        QStringLiteral("config"), QStringLiteral("settings"), QStringLiteral("data"), QStringLiteral("code"),
-        QStringLiteral("text"), QStringLiteral("image"), QStringLiteral("images"), QStringLiteral("music"),
-        QStringLiteral("games"), QStringLiteral("notes"), QStringLiteral("messaging"), QStringLiteral("mail"),
-        QStringLiteral("email"), QStringLiteral("secure"), QStringLiteral("private"), QStringLiteral("free"),
-        QStringLiteral("open"), QStringLiteral("source"), QStringLiteral("simple"), QStringLiteral("powerful"),
-        QStringLiteral("modern"), QStringLiteral("easy"), QStringLiteral("use"), QStringLiteral("view"),
-        QStringLiteral("create"), QStringLiteral("edit"), QStringLiteral("manage"), QStringLiteral("organize"),
-        QStringLiteral("download"), QStringLiteral("clean"), QStringLiteral("install"), QStringLiteral("update"),
-        QStringLiteral("built"), QStringLiteral("based"), QStringLiteral("cross"), QStringLiteral("platform"),
-        QStringLiteral("powered"),
-    };
-
-    static const QRegularExpression wordRe(QStringLiteral("[\\p{L}]+"));
-    QRegularExpressionMatchIterator it = wordRe.globalMatch(cleaned);
-    while (it.hasNext()) {
-        const QString w = it.next().captured(0).toLower();
-        if (esWords.contains(w)) {
-            esScore += 2;
-        }
-        if (enWords.contains(w)) {
-            enScore += 2;
-        }
-    }
-
-    if (esScore > enScore) {
-        return QStringLiteral("es");
-    }
-    if (enScore > esScore) {
-        return QStringLiteral("en");
-    }
-    return (fallbackLang == QLatin1String("es")) ? QStringLiteral("es") : QStringLiteral("en");
+    return TranslationEngine::detectLanguage(text, fallbackLang);
 }
 
 AppImageManager::TranslationResult AppImageManager::parseTranslateApiResponse(const QByteArray &json)
 {
     TranslationResult res;
-    const QJsonDocument doc = QJsonDocument::fromJson(json);
-
-    // Primary format: MyMemory official REST API JSON
-    // {"responseData":{"translatedText":"..."},"responseStatus":200,"quotaFinished":false}
-    if (doc.isObject()) {
-        const QJsonObject root = doc.object();
-        const int status = root.value(QStringLiteral("responseStatus")).toInt(0);
-        if (status != 200 || root.value(QStringLiteral("quotaFinished")).toBool(false)) {
-            return res;
-        }
-        const QJsonObject dataObj = root.value(QStringLiteral("responseData")).toObject();
-        QString text = sanitizeSingleLine(dataObj.value(QStringLiteral("translatedText")).toString());
-        if (text.isEmpty()
-            || text.startsWith(QStringLiteral("MYMEMORY WARNING"), Qt::CaseInsensitive)
-            || text.startsWith(QStringLiteral("INVALID LANGUAGE"), Qt::CaseInsensitive)
-            || text.startsWith(QStringLiteral("QUERY LENGTH LIMIT"), Qt::CaseInsensitive)) {
-            return res;
-        }
-        // Decode common HTML entities occasionally returned by translation memories.
-        text.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
-        text.replace(QStringLiteral("&quot;"), QStringLiteral("\""));
-        text.replace(QStringLiteral("&#39;"), QStringLiteral("'"));
-        text.replace(QStringLiteral("&apos;"), QStringLiteral("'"));
-        text.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
-        text.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
-
-        res.text = sanitizeSingleLine(text);
-        const QString detected = dataObj.value(QStringLiteral("detectedLanguage")).toString().trimmed().toLower();
-        if (!detected.isEmpty()) {
-            res.detectedLang = detected.section(QLatin1Char('-'), 0, 0);
-        }
-        res.ok = !res.text.isEmpty();
-        return res;
+    TranslationOutcome parsed = TranslationEngine::parseMyMemoryResponse(json, QString(), QString());
+    if (!parsed.ok) {
+        parsed = TranslationEngine::parseGoogleTranslateResponse(json, QString(), QString());
     }
-
-    return res;
-}
-
-AppImageManager::TranslationResult AppImageManager::translateDescriptionDetailed(const QString &text,
-                                                                                 const QString &sourceLang,
-                                                                                 const QString &targetLang,
-                                                                                 int timeoutMs)
-{
-    TranslationResult res;
-    const QString cleaned = sanitizeSingleLine(text);
-    if (cleaned.isEmpty()
-        || (sourceLang != QLatin1String("es") && sourceLang != QLatin1String("en"))
-        || (targetLang != QLatin1String("es") && targetLang != QLatin1String("en"))
-        || sourceLang == targetLang) {
-        return res;
-    }
-
-    // Use the documented public MyMemory REST translation API (no API key, JSON response).
-    QUrl url(QStringLiteral("https://api.mymemory.translated.net/get"));
-    QUrlQuery query;
-    query.addQueryItem(QStringLiteral("q"), cleaned);
-    query.addQueryItem(QStringLiteral("langpair"), sourceLang + QLatin1Char('|') + targetLang);
-    url.setQuery(query);
-
-    QNetworkAccessManager nam;
-    QNetworkRequest req(url);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    req.setRawHeader("User-Agent", "Nexoid/" NEXOID_VERSION);
-    req.setRawHeader("Accept", "application/json");
-    req.setTransferTimeout(timeoutMs);
-
-    QNetworkReply *reply = nam.get(req);
-    QEventLoop loop;
-    QTimer timer;
-    timer.setSingleShot(true);
-    QObject::connect(&timer, &QTimer::timeout, &loop, [&]() {
-        reply->abort();
-        loop.quit();
-    });
-    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-
-    if (!reply->isFinished()) {
-        timer.start(timeoutMs);
-        loop.exec();
-        timer.stop();
-    }
-
-    if (reply->error() == QNetworkReply::NoError) {
-        res = parseTranslateApiResponse(reply->readAll());
-        if (res.ok && res.detectedLang.isEmpty()) {
-            res.detectedLang = sourceLang;
-        }
-    }
-    reply->deleteLater();
+    res.ok = parsed.ok;
+    res.text = parsed.text;
+    res.detectedLang = parsed.sourceLang;
     return res;
 }
 
@@ -1091,46 +846,7 @@ void AppImageManager::populateBilingualComments(QString &commentEn,
                                                 const QString &authorLang,
                                                 bool allowNetwork)
 {
-    commentEn = sanitizeSingleLine(commentEn);
-    commentEs = sanitizeSingleLine(commentEs);
-    if (commentEn.isEmpty() && commentEs.isEmpty()) {
-        return;
-    }
-
-    // If both EN and ES were explicitly provided and already differ, keep them untouched.
-    if (!commentEn.isEmpty() && !commentEs.isEmpty()
-        && commentEn.compare(commentEs, Qt::CaseInsensitive) != 0) {
-        return;
-    }
-
-    const QString sourceText = !commentEn.isEmpty() ? commentEn : commentEs;
-    const QString fallbackLang = (authorLang == QLatin1String("es")) ? QStringLiteral("es") : QStringLiteral("en");
-    const QString detectedLang = detectDescriptionLanguage(sourceText, fallbackLang);
-
-    if (allowNetwork) {
-        if (detectedLang == QLatin1String("es")) {
-            commentEs = sourceText;
-            const TranslationResult toEn = translateDescriptionDetailed(sourceText, QStringLiteral("es"), QStringLiteral("en"));
-            commentEn = (toEn.ok && !toEn.text.isEmpty()) ? toEn.text : sourceText;
-        } else {
-            commentEn = sourceText;
-            const TranslationResult toEs = translateDescriptionDetailed(sourceText, QStringLiteral("en"), QStringLiteral("es"));
-            commentEs = (toEs.ok && !toEs.text.isEmpty()) ? toEs.text : sourceText;
-        }
-    } else {
-        if (detectedLang == QLatin1String("es")) {
-            commentEs = sourceText;
-        } else {
-            commentEn = sourceText;
-        }
-    }
-
-    if (commentEn.isEmpty()) {
-        commentEn = sourceText;
-    }
-    if (commentEs.isEmpty()) {
-        commentEs = sourceText;
-    }
+    TranslationEngine::populateBilingual(commentEn, commentEs, authorLang, allowNetwork);
 }
 
 QString AppImageManager::localizedComment(const InstalledAppImage &info, const QString &languageCode)
@@ -1143,28 +859,22 @@ QString AppImageManager::localizedComment(const InstalledAppImage &info, const Q
 
 QString AppImageManager::computeSha256(const QString &filePath, QString *errorOut)
 {
-    QFile file(filePath);
-    if (!file.open(QIODevice::ReadOnly)) {
-        if (errorOut) {
+    QJsonObject req;
+    req.insert(QStringLiteral("path"), filePath);
+    const QJsonObject resp = NexoidRust::callJsonObject(&nexoid_appimg_sha256_file_json, req);
+    if (resp.value(QStringLiteral("ok")).toBool()) {
+        return resp.value(QStringLiteral("sha256")).toString();
+    }
+
+    if (errorOut) {
+        const QString errKind = resp.value(QStringLiteral("error")).toString();
+        if (errKind == QLatin1String("open_failed")) {
             *errorOut = QCoreApplication::translate("AppImageManager", "Could not open file to compute SHA-256.");
-        }
-        return {};
-    }
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    QByteArray buf(kCopyChunkBytes, Qt::Uninitialized);
-    while (!file.atEnd()) {
-        const qint64 n = file.read(buf.data(), buf.size());
-        if (n < 0) {
-            if (errorOut) {
-                *errorOut = QCoreApplication::translate("AppImageManager", "Read error while computing SHA-256.");
-            }
-            return {};
-        }
-        if (n > 0) {
-            hash.addData(QByteArrayView(buf.constData(), static_cast<qsizetype>(n)));
+        } else {
+            *errorOut = QCoreApplication::translate("AppImageManager", "Read error while computing SHA-256.");
         }
     }
-    return QString::fromLatin1(hash.result().toHex());
+    return {};
 }
 
 AppImageInspection AppImageManager::inspectAppImage(const QString &filePath,
@@ -1842,7 +1552,9 @@ AppImageOperationResult AppImageManager::install(const AppImageInstallRequest &r
                 return res;
             }
         }
-        res.logLines.append(QStringLiteral("  Prepared isolated storage folders: %1/{config,data,cache,state}").arg(appRoot));
+        res.logLines.append(
+            QCoreApplication::translate("AppImageManager", "  Prepared isolated storage folders: %1/{config,data,cache,state}")
+                .arg(appRoot));
     }
 
     auto cleanupPartialInstall = [&](const QString &desktopFile = QString()) {
@@ -1874,7 +1586,9 @@ AppImageOperationResult AppImageManager::install(const AppImageInstallRequest &r
         res.error = QCoreApplication::translate("AppImageManager", "Failed to move AppImage into place: %1").arg(errStr);
         return res;
     }
-    res.logLines.append(QStringLiteral("  Installed executable AppImage: %1").arg(finalAppImagePath));
+    res.logLines.append(
+        QCoreApplication::translate("AppImageManager", "  Installed executable AppImage: %1")
+            .arg(finalAppImagePath));
 
     QString savedIconPath;
     if (!saveIconForApp(appRoot, req.customIconPath, req.extractedIconBytes, req.extractedIconExt, &savedIconPath, &ioErr)) {
@@ -1883,7 +1597,9 @@ AppImageOperationResult AppImageManager::install(const AppImageInstallRequest &r
         return res;
     }
     if (!savedIconPath.isEmpty()) {
-        res.logLines.append(QStringLiteral("  Saved application icon: %1").arg(savedIconPath));
+        res.logLines.append(
+            QCoreApplication::translate("AppImageManager", "  Saved application icon: %1")
+                .arg(savedIconPath));
     }
 
     const QString launcherPath = appRoot + QLatin1Char('/') + launcherScriptFileName();
@@ -1893,7 +1609,9 @@ AppImageOperationResult AppImageManager::install(const AppImageInstallRequest &r
         res.error = ioErr;
         return res;
     }
-    res.logLines.append(QStringLiteral("  Created launcher wrapper: %1").arg(launcherPath));
+    res.logLines.append(
+        QCoreApplication::translate("AppImageManager", "  Created launcher wrapper: %1")
+            .arg(launcherPath));
 
     const QString nowIso = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     const QFileInfo srcFi(srcPath);
@@ -1939,20 +1657,28 @@ AppImageOperationResult AppImageManager::install(const AppImageInstallRequest &r
         return res;
     }
     info.desktopEntryExists = true;
-    res.logLines.append(QStringLiteral("  Created desktop entry: %1").arg(info.desktopFilePath));
+    res.logLines.append(
+        QCoreApplication::translate("AppImageManager", "  Created desktop entry: %1")
+            .arg(info.desktopFilePath));
 
     if (!saveMetadata(info, &ioErr)) {
         cleanupPartialInstall(info.desktopFilePath);
         res.error = ioErr;
         return res;
     }
-    res.logLines.append(QStringLiteral("  Saved metadata manifest: %1").arg(info.metadataPath));
+    res.logLines.append(
+        QCoreApplication::translate("AppImageManager", "  Saved metadata manifest: %1")
+            .arg(info.metadataPath));
 
     if (req.removeSourceAfterInstall && srcPath != finalAppImagePath) {
         if (QFile::remove(srcPath)) {
-            res.logLines.append(QStringLiteral("  Removed source AppImage: %1").arg(srcPath));
+            res.logLines.append(
+                QCoreApplication::translate("AppImageManager", "  Removed source AppImage: %1")
+                    .arg(srcPath));
         } else {
-            res.logLines.append(QStringLiteral("  [WARN] Could not remove source AppImage: %1").arg(srcPath));
+            res.logLines.append(
+                QCoreApplication::translate("AppImageManager", "  [WARN] Could not remove source AppImage: %1")
+                    .arg(srcPath));
         }
     }
 
@@ -2044,8 +1770,12 @@ AppImageOperationResult AppImageManager::update(const AppImageUpdateRequest &req
                         .arg(errStr);
         return res;
     }
-    res.logLines.append(QStringLiteral("  Replaced AppImage binary atomically: %1").arg(info.appImagePath));
-    res.logLines.append(QStringLiteral("  Preserved existing user storage folders under %1").arg(info.rootDir));
+    res.logLines.append(
+        QCoreApplication::translate("AppImageManager", "  Replaced AppImage binary atomically: %1")
+            .arg(info.appImagePath));
+    res.logLines.append(
+        QCoreApplication::translate("AppImageManager", "  Preserved existing user storage folders under %1")
+            .arg(info.rootDir));
 
     if (req.hasIsolateDataOverride) {
         info.isolateData = req.overrideIsolateData;
@@ -2110,7 +1840,9 @@ AppImageOperationResult AppImageManager::update(const AppImageUpdateRequest &req
             if (!req.customIconPath.trimmed().isEmpty()) {
                 info.hasCustomIcon = true;
             }
-            res.logLines.append(QStringLiteral("  Updated application icon: %1").arg(updatedIconPath));
+            res.logLines.append(
+                QCoreApplication::translate("AppImageManager", "  Updated application icon: %1")
+                    .arg(updatedIconPath));
         }
     }
 
@@ -2120,7 +1852,9 @@ AppImageOperationResult AppImageManager::update(const AppImageUpdateRequest &req
         res.error = ioErr;
         return res;
     }
-    res.logLines.append(QStringLiteral("  Updated launcher wrapper: %1").arg(info.launcherScriptPath));
+    res.logLines.append(
+        QCoreApplication::translate("AppImageManager", "  Updated launcher wrapper: %1")
+            .arg(info.launcherScriptPath));
 
     const QFileInfo srcFi(newSrcPath);
     const QFileInfo finalFi(info.appImagePath);
@@ -2141,7 +1875,9 @@ AppImageOperationResult AppImageManager::update(const AppImageUpdateRequest &req
             return res;
         }
         info.desktopEntryExists = true;
-        res.logLines.append(QStringLiteral("  Updated desktop entry: %1").arg(info.desktopFilePath));
+        res.logLines.append(
+            QCoreApplication::translate("AppImageManager", "  Updated desktop entry: %1")
+                .arg(info.desktopFilePath));
         res.detectedDesktopFiles = {info.desktopFilePath};
         res.desktopRefreshRecommended = true;
     }
@@ -2154,13 +1890,19 @@ AppImageOperationResult AppImageManager::update(const AppImageUpdateRequest &req
     if (QFileInfo::exists(backupPath)) {
         QFile::remove(backupPath);
     }
-    res.logLines.append(QStringLiteral("  Updated metadata manifest: %1").arg(info.metadataPath));
+    res.logLines.append(
+        QCoreApplication::translate("AppImageManager", "  Updated metadata manifest: %1")
+            .arg(info.metadataPath));
 
     if (req.removeSourceAfterUpdate && newSrcPath != info.appImagePath) {
         if (QFile::remove(newSrcPath)) {
-            res.logLines.append(QStringLiteral("  Removed source AppImage: %1").arg(newSrcPath));
+            res.logLines.append(
+                QCoreApplication::translate("AppImageManager", "  Removed source AppImage: %1")
+                    .arg(newSrcPath));
         } else {
-            res.logLines.append(QStringLiteral("  [WARN] Could not remove source AppImage: %1").arg(newSrcPath));
+            res.logLines.append(
+                QCoreApplication::translate("AppImageManager", "  [WARN] Could not remove source AppImage: %1")
+                    .arg(newSrcPath));
         }
     }
 

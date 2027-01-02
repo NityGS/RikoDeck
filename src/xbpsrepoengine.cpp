@@ -8,6 +8,7 @@
 #include "uninstallengine.h"
 
 #include <QByteArray>
+#include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
 #include <QElapsedTimer>
@@ -677,7 +678,7 @@ QVector<XbpsRepoInfo> XbpsRepoEngine::listRepositories(QString *errorOut)
     const QString xbpsQuery = QStandardPaths::findExecutable(QStringLiteral("xbps-query"));
     if (xbpsQuery.isEmpty()) {
         if (errorOut) {
-            *errorOut = QStringLiteral("xbps-query was not found in PATH.");
+            *errorOut = QCoreApplication::translate("XbpsRepoEngine", "xbps-query was not found in PATH.");
         }
         return {};
     }
@@ -687,14 +688,14 @@ QVector<XbpsRepoInfo> XbpsRepoEngine::listRepositories(QString *errorOut)
     if (!proc.waitForFinished(5000)) {
         proc.kill();
         if (errorOut) {
-            *errorOut = QStringLiteral("Timed out querying host XBPS repositories.");
+            *errorOut = QCoreApplication::translate("XbpsRepoEngine", "Timed out querying host XBPS repositories.");
         }
         return {};
     }
     if (proc.exitCode() != 0) {
         if (errorOut) {
             const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
-            *errorOut = err.isEmpty() ? QStringLiteral("xbps-query -L failed.") : err;
+            *errorOut = err.isEmpty() ? QCoreApplication::translate("XbpsRepoEngine", "xbps-query -L failed.") : err;
         }
         return {};
     }
@@ -795,7 +796,7 @@ XbpsCatalogSnapshot XbpsRepoEngine::loadCatalog(const std::atomic_bool *cancelFl
 
     const QString xbpsQuery = QStandardPaths::findExecutable(QStringLiteral("xbps-query"));
     if (xbpsQuery.isEmpty()) {
-        snap.error = QStringLiteral("xbps-query was not found in PATH.");
+        snap.error = QCoreApplication::translate("XbpsRepoEngine", "xbps-query was not found in PATH.");
         return snap;
     }
 
@@ -850,9 +851,19 @@ XbpsCatalogSnapshot XbpsRepoEngine::loadCatalog(const std::atomic_bool *cancelFl
     };
     const QString runDepsOut = runFastQuery({QStringLiteral("-p"), QStringLiteral("run_depends"), QStringLiteral("-s"), QString()});
     const QString providesOut = runFastQuery({QStringLiteral("-p"), QStringLiteral("provides"), QStringLiteral("-s"), QString()});
+    const QString manualOut = runFastQuery({QStringLiteral("-m")});
+    QSet<QString> explicitPkgs;
+    for (const QString &rawLine : manualOut.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        QString pkgName;
+        splitPkgVer(rawLine.trimmed(), &pkgName, nullptr);
+        if (!pkgName.isEmpty()) {
+            explicitPkgs.insert(pkgName);
+        }
+    }
     const QHash<QString, QStringList> reverseDeps = parseReverseDependencies(runDepsOut, providesOut);
     for (XbpsPackageEntry &e : snap.packages) {
         if (e.installed) {
+            e.explicitInstall = explicitPkgs.contains(e.name);
             const auto it = reverseDeps.constFind(e.name);
             if (it != reverseDeps.constEnd()) {
                 e.requiredBy = it.value();
@@ -906,7 +917,7 @@ XbpsInstallPlan XbpsRepoEngine::buildInstallPlan(const QStringList &packages, bo
         }
     }
     if (plan.requestedPackages.isEmpty()) {
-        plan.errorText = QStringLiteral("No valid XBPS packages selected.");
+        plan.errorText = QCoreApplication::translate("XbpsRepoEngine", "No valid XBPS packages selected.");
         return plan;
     }
 
@@ -916,7 +927,7 @@ XbpsInstallPlan XbpsRepoEngine::buildInstallPlan(const QStringList &packages, bo
 
     const QString xbpsInstall = QStandardPaths::findExecutable(QStringLiteral("xbps-install"));
     if (xbpsInstall.isEmpty()) {
-        plan.errorText = QStringLiteral("xbps-install was not found in PATH.");
+        plan.errorText = QCoreApplication::translate("XbpsRepoEngine", "xbps-install was not found in PATH.");
         return plan;
     }
 
@@ -928,7 +939,7 @@ XbpsInstallPlan XbpsRepoEngine::buildInstallPlan(const QStringList &packages, bo
     if (!proc.waitForFinished(10000)) {
         proc.kill();
         plan.blockedByError = true;
-        plan.errorText = QStringLiteral("Timed out running xbps-install dry-run.");
+        plan.errorText = QCoreApplication::translate("XbpsRepoEngine", "Timed out running xbps-install dry-run.");
         return plan;
     }
 
@@ -938,7 +949,9 @@ XbpsInstallPlan XbpsRepoEngine::buildInstallPlan(const QStringList &packages, bo
 
     if (proc.exitCode() != 0) {
         plan.blockedByError = true;
-        plan.errorText = !err.isEmpty() ? err : (!out.isEmpty() ? out : QStringLiteral("xbps-install dry-run failed."));
+        plan.errorText = !err.isEmpty()
+            ? err
+            : (!out.isEmpty() ? out : QCoreApplication::translate("XbpsRepoEngine", "xbps-install dry-run failed."));
         return plan;
     }
 
@@ -995,7 +1008,7 @@ XbpsRemovePlan XbpsRepoEngine::buildRemovePlan(const QStringList &packages,
         }
     }
     if (plan.requestedPackages.isEmpty()) {
-        plan.errorText = QStringLiteral("No valid installed XBPS packages selected.");
+        plan.errorText = QCoreApplication::translate("XbpsRepoEngine", "No valid installed XBPS packages selected.");
         return plan;
     }
 
@@ -1019,7 +1032,7 @@ XbpsRemovePlan XbpsRepoEngine::buildRemovePlan(const QStringList &packages,
 
     const QString xbpsRemove = QStandardPaths::findExecutable(QStringLiteral("xbps-remove"));
     if (xbpsRemove.isEmpty()) {
-        plan.errorText = QStringLiteral("xbps-remove was not found in PATH.");
+        plan.errorText = QCoreApplication::translate("XbpsRepoEngine", "xbps-remove was not found in PATH.");
         return plan;
     }
 
@@ -1035,7 +1048,7 @@ XbpsRemovePlan XbpsRepoEngine::buildRemovePlan(const QStringList &packages,
     if (!proc.waitForFinished(10000)) {
         proc.kill();
         plan.blockedByDeps = true;
-        plan.errorText = QStringLiteral("Timed out running xbps-remove dry-run.");
+        plan.errorText = QCoreApplication::translate("XbpsRepoEngine", "Timed out running xbps-remove dry-run.");
         return plan;
     }
 
@@ -1048,7 +1061,9 @@ XbpsRemovePlan XbpsRepoEngine::buildRemovePlan(const QStringList &packages,
 
     if (proc.exitCode() != 0) {
         plan.blockedByDeps = true;
-        plan.errorText = !combined.isEmpty() ? combined : QStringLiteral("xbps-remove dry-run failed.");
+        plan.errorText = !combined.isEmpty()
+            ? combined
+            : QCoreApplication::translate("XbpsRepoEngine", "xbps-remove dry-run failed.");
         return plan;
     }
 
@@ -1539,7 +1554,7 @@ bool XbpsRepoEngine::runSudoCommand(const QString &program,
     const QString sudoBin = QStandardPaths::findExecutable(QStringLiteral("sudo"));
     if (sudoBin.isEmpty()) {
         if (errorOut) {
-            *errorOut = QStringLiteral("sudo executable was not found in PATH.");
+            *errorOut = QCoreApplication::translate("XbpsRepoEngine", "sudo executable was not found in PATH.");
         }
         return false;
     }
@@ -1553,7 +1568,7 @@ bool XbpsRepoEngine::runSudoCommand(const QString &program,
 
     if (!proc.waitForStarted(5000)) {
         if (errorOut) {
-            *errorOut = QStringLiteral("Failed to start sudo.");
+            *errorOut = QCoreApplication::translate("XbpsRepoEngine", "Failed to start sudo.");
         }
         return false;
     }
@@ -1625,7 +1640,7 @@ bool XbpsRepoEngine::runSudoCommand(const QString &program,
             proc.kill();
             proc.waitForFinished(1000);
             if (errorOut) {
-                *errorOut = QStringLiteral("Command timed out: %1").arg(program);
+                *errorOut = QCoreApplication::translate("XbpsRepoEngine", "Command timed out: %1").arg(program);
             }
             return false;
         }
@@ -1652,7 +1667,7 @@ bool XbpsRepoEngine::runSudoCommand(const QString &program,
     if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
         if (errorOut) {
             *errorOut = combined.isEmpty()
-                ? QStringLiteral("%1 exited abnormally (code %2).").arg(program).arg(proc.exitCode())
+                ? QCoreApplication::translate("XbpsRepoEngine", "%1 exited abnormally (code %2).").arg(program).arg(proc.exitCode())
                 : combined;
         }
         return false;
@@ -1666,7 +1681,7 @@ XbpsActionResult XbpsRepoEngine::syncRepositories(const QString &sudoPassword,
     XbpsActionResult res;
     const QString xbpsInstall = QStandardPaths::findExecutable(QStringLiteral("xbps-install"));
     if (xbpsInstall.isEmpty()) {
-        res.error = QStringLiteral("xbps-install was not found in PATH.");
+        res.error = QCoreApplication::translate("XbpsRepoEngine", "xbps-install was not found in PATH.");
         return res;
     }
 
@@ -1684,7 +1699,7 @@ XbpsActionResult XbpsRepoEngine::syncRepositories(const QString &sudoPassword,
         onProgress(init);
     }
 
-    res.logLines.append(QStringLiteral("  Running: sudo xbps-install -S"));
+    res.logLines.append(QCoreApplication::translate("XbpsRepoEngine", "  Running: sudo xbps-install -S"));
     QString out;
     QString err;
     auto handleSyncLine = [&](const QString &line) {
@@ -1770,7 +1785,7 @@ XbpsActionResult XbpsRepoEngine::syncRepositories(const QString &sudoPassword,
         onProgress(done);
     }
     res.success = true;
-    res.summary = QStringLiteral("XBPS repositories synchronized");
+    res.summary = QCoreApplication::translate("XbpsRepoEngine", "XBPS repositories synchronized");
     return res;
 }
 
@@ -1789,13 +1804,13 @@ XbpsActionResult XbpsRepoEngine::installPackages(const QStringList &packages,
         }
     }
     if (validPkgs.isEmpty()) {
-        res.error = QStringLiteral("No valid packages selected to install.");
+        res.error = QCoreApplication::translate("XbpsRepoEngine", "No valid packages selected to install.");
         return res;
     }
 
     const QString xbpsInstall = QStandardPaths::findExecutable(QStringLiteral("xbps-install"));
     if (xbpsInstall.isEmpty()) {
-        res.error = QStringLiteral("xbps-install was not found in PATH.");
+        res.error = QCoreApplication::translate("XbpsRepoEngine", "xbps-install was not found in PATH.");
         return res;
     }
 
@@ -1830,7 +1845,9 @@ XbpsActionResult XbpsRepoEngine::installPackages(const QStringList &packages,
         downloadArgs.append(validPkgs);
 
         res.logLines.append(
-            QStringLiteral("  [Phase 1/3] Downloading & verifying package signatures: sudo xbps-install %1")
+            QCoreApplication::translate(
+                "XbpsRepoEngine",
+                "  [Phase 1/3] Downloading & verifying package signatures: sudo xbps-install %1")
                 .arg(downloadArgs.join(QLatin1Char(' '))));
 
         QString dlOut;
@@ -1853,8 +1870,8 @@ XbpsActionResult XbpsRepoEngine::installPackages(const QStringList &packages,
             || dlOut.contains(QStringLiteral("nothing to do"), Qt::CaseInsensitive);
         if (!nothingToInstall && (!postDownloadPlan.allowed || postDownloadPlan.blockedByError || postDownloadPlan.items.isEmpty())) {
             res.error = postDownloadPlan.errorText.isEmpty()
-                ? QStringLiteral("Pre-install security audit aborted: could not resolve the XBPS transaction plan after download.")
-                : QStringLiteral("Pre-install security audit aborted: %1").arg(postDownloadPlan.errorText);
+                ? QCoreApplication::translate("XbpsRepoEngine", "Pre-install security audit aborted: could not resolve the XBPS transaction plan after download.")
+                : QCoreApplication::translate("XbpsRepoEngine", "Pre-install security audit aborted: %1").arg(postDownloadPlan.errorText);
             return res;
         }
         QSet<QString> plannedSet(plannedPkgs.begin(), plannedPkgs.end());
@@ -1871,7 +1888,10 @@ XbpsActionResult XbpsRepoEngine::installPackages(const QStringList &packages,
             onProgress(tracker.makeStageUpdate(XbpsProgressStage::SecurityAudit, QString(), 2));
         }
 
-        res.logLines.append(QStringLiteral("  [Phase 2/3] Running pre-install security audit on downloaded .xbps archives…"));
+        res.logLines.append(
+            QCoreApplication::translate(
+                "XbpsRepoEngine",
+                "  [Phase 2/3] Running pre-install security audit on downloaded .xbps archives…"));
         const XbpsSecurityReport secReport = XbpsSecurityVerifier::verifyInstallTransaction(
             postDownloadPlan,
             hostRepos,
@@ -1888,7 +1908,8 @@ XbpsActionResult XbpsRepoEngine::installPackages(const QStringList &packages,
 
         if (!secReport.passed) {
             res.blockedBySecurity = true;
-            res.error = QStringLiteral(
+            res.error = QCoreApplication::translate(
+                            "XbpsRepoEngine",
                             "Installation blocked by pre-install security check: %1 critical threat(s) detected across %2 package(s). Zero packages were installed.")
                             .arg(secReport.criticalCount())
                             .arg(secReport.packagesScanned);
@@ -1905,7 +1926,9 @@ XbpsActionResult XbpsRepoEngine::installPackages(const QStringList &packages,
         }
 
         res.logLines.append(
-            QStringLiteral("  [Phase 3/3] Installing verified packages: sudo xbps-install %1")
+            QCoreApplication::translate(
+                "XbpsRepoEngine",
+                "  [Phase 3/3] Installing verified packages: sudo xbps-install %1")
                 .arg(installArgs.join(QLatin1Char(' '))));
 
         QString out;
@@ -1933,8 +1956,11 @@ XbpsActionResult XbpsRepoEngine::installPackages(const QStringList &packages,
         installArgs << (syncFirst ? QStringLiteral("-Sy") : QStringLiteral("-y"));
         installArgs.append(validPkgs);
 
-        res.logLines.append(QStringLiteral("  Pre-install security audit is disabled in Settings."));
-        res.logLines.append(QStringLiteral("  Running: sudo xbps-install %1").arg(installArgs.join(QLatin1Char(' '))));
+        res.logLines.append(
+            QCoreApplication::translate("XbpsRepoEngine", "  Pre-install security audit is disabled in Settings."));
+        res.logLines.append(
+            QCoreApplication::translate("XbpsRepoEngine", "  Running: sudo xbps-install %1")
+                .arg(installArgs.join(QLatin1Char(' '))));
 
         QString out;
         QString err;
@@ -1964,14 +1990,18 @@ XbpsActionResult XbpsRepoEngine::installPackages(const QStringList &packages,
     if (!detectedDesktopFiles.isEmpty()) {
         if (triggerRefreshApps) {
             res.logLines.append(
-                QStringLiteral("  Detected %1 new/updated desktop entry file(s) — running built-in KDE refresh…")
+                QCoreApplication::translate(
+                    "XbpsRepoEngine",
+                    "  Detected %1 new/updated desktop entry file(s) — running built-in KDE refresh…")
                     .arg(detectedDesktopFiles.size()));
             const KdeRefreshEngine::RefreshResult refresh = KdeRefreshEngine::refreshKdeDesktop();
             res.refreshedDesktopApps = refresh.executed;
             res.logLines.append(refresh.logLines);
         } else {
             res.logLines.append(
-                QStringLiteral("  Detected %1 new/updated desktop entry file(s) — KDE desktop refresh recommended.")
+                QCoreApplication::translate(
+                    "XbpsRepoEngine",
+                    "  Detected %1 new/updated desktop entry file(s) — KDE desktop refresh recommended.")
                     .arg(detectedDesktopFiles.size()));
         }
     }
@@ -1982,8 +2012,8 @@ XbpsActionResult XbpsRepoEngine::installPackages(const QStringList &packages,
 
     res.success = true;
     res.summary = validPkgs.size() == 1
-        ? QStringLiteral("Installed %1 successfully").arg(validPkgs.first())
-        : QStringLiteral("Installed %1 packages successfully").arg(validPkgs.size());
+        ? QCoreApplication::translate("XbpsRepoEngine", "Installed %1 successfully").arg(validPkgs.first())
+        : QCoreApplication::translate("XbpsRepoEngine", "Installed %1 packages successfully").arg(validPkgs.size());
     return res;
 }
 
@@ -1996,7 +2026,9 @@ XbpsActionResult XbpsRepoEngine::removePackages(const QStringList &packages,
     XbpsActionResult res;
     const XbpsRemovePlan plan = buildRemovePlan(packages, options.removeUnusedDeps, options.allowProtectedSystem);
     if (!plan.allowed) {
-        res.error = plan.errorText.isEmpty() ? QStringLiteral("Removal is not allowed.") : plan.errorText;
+        res.error = plan.errorText.isEmpty()
+            ? QCoreApplication::translate("XbpsRepoEngine", "Removal is not allowed.")
+            : plan.errorText;
         return res;
     }
 
@@ -2061,7 +2093,7 @@ XbpsActionResult XbpsRepoEngine::removePackages(const QStringList &packages,
 
     const QString xbpsRemove = QStandardPaths::findExecutable(QStringLiteral("xbps-remove"));
     if (xbpsRemove.isEmpty()) {
-        res.error = QStringLiteral("xbps-remove was not found in PATH.");
+        res.error = QCoreApplication::translate("XbpsRepoEngine", "xbps-remove was not found in PATH.");
         return res;
     }
 
@@ -2112,7 +2144,9 @@ XbpsActionResult XbpsRepoEngine::removePackages(const QStringList &packages,
         onProgress(info);
     };
 
-    res.logLines.append(QStringLiteral("  Running: sudo xbps-remove %1").arg(removeArgs.join(QLatin1Char(' '))));
+    res.logLines.append(
+        QCoreApplication::translate("XbpsRepoEngine", "  Running: sudo xbps-remove %1")
+            .arg(removeArgs.join(QLatin1Char(' '))));
     QString out;
     QString err;
     if (!runSudoCommand(xbpsRemove, removeArgs, sudoPassword, &out, &err, 600000, handleRemoveLine)) {
@@ -2201,15 +2235,21 @@ XbpsActionResult XbpsRepoEngine::removePackages(const QStringList &packages,
 
             const ResetReport traceReport = resetEngine.execute(pseudoApp, verifiedToRemove, resetOpts);
             if (traceReport.backupCreated) {
-                res.logLines.append(QStringLiteral("  Backup saved: %1").arg(traceReport.backupPath));
+                res.logLines.append(
+                    QCoreApplication::translate("XbpsRepoEngine", "  Backup saved: %1")
+                        .arg(traceReport.backupPath));
             }
             removedUserPaths = traceReport.succeededCount;
             for (const ResetItemResult &ir : traceReport.items) {
                 res.logLines.append(
                     ir.success
-                        ? QStringLiteral("    [OK] %1 unused user config/data: %2")
-                              .arg(ir.movedToTrash ? QStringLiteral("Trashed") : QStringLiteral("Removed"), ir.path)
-                        : QStringLiteral("    [WARN] Could not remove %1: %2").arg(ir.path, ir.error));
+                        ? QCoreApplication::translate("XbpsRepoEngine", "    [OK] %1 unused user config/data: %2")
+                              .arg(ir.movedToTrash
+                                       ? QCoreApplication::translate("XbpsRepoEngine", "Trashed")
+                                       : QCoreApplication::translate("XbpsRepoEngine", "Removed"),
+                                   ir.path)
+                        : QCoreApplication::translate("XbpsRepoEngine", "    [WARN] Could not remove %1: %2")
+                              .arg(ir.path, ir.error));
             }
 
             if (options.cleanEmptyDirs) {
@@ -2228,7 +2268,9 @@ XbpsActionResult XbpsRepoEngine::removePackages(const QStringList &packages,
                         }
                         if (QDir().rmdir(dir)) {
                             ++removedEmptyDirs;
-                            res.logLines.append(QStringLiteral("    [OK] Removed empty user folder: %1").arg(dir));
+                            res.logLines.append(
+                                QCoreApplication::translate("XbpsRepoEngine", "    [OK] Removed empty user folder: %1")
+                                    .arg(dir));
                             dir = QFileInfo(dir).path();
                         } else {
                             break;
@@ -2268,7 +2310,9 @@ XbpsActionResult XbpsRepoEngine::removePackages(const QStringList &packages,
             for (const QString &dir : verifiedEmptySysDirs) {
                 if (!QFileInfo::exists(dir)) {
                     ++removedEmptyDirs;
-                    res.logLines.append(QStringLiteral("    [OK] Removed empty unowned directory: %1").arg(dir));
+                    res.logLines.append(
+                        QCoreApplication::translate("XbpsRepoEngine", "    [OK] Removed empty unowned directory: %1")
+                            .arg(dir));
                 }
             }
         }
@@ -2280,13 +2324,17 @@ XbpsActionResult XbpsRepoEngine::removePackages(const QStringList &packages,
     if (hadAnyDesktopFile) {
         if (options.triggerRefreshApps) {
             res.logLines.append(
-                QStringLiteral("  Removed package(s) contained desktop entry file(s) — running built-in KDE refresh…"));
+                QCoreApplication::translate(
+                    "XbpsRepoEngine",
+                    "  Removed package(s) contained desktop entry file(s) — running built-in KDE refresh…"));
             const KdeRefreshEngine::RefreshResult refresh = KdeRefreshEngine::refreshKdeDesktop(effectiveHome);
             res.refreshedDesktopApps = refresh.executed;
             res.logLines.append(refresh.logLines);
         } else {
             res.logLines.append(
-                QStringLiteral("  Removed package(s) contained %1 desktop entry file(s) — KDE desktop refresh recommended.")
+                QCoreApplication::translate(
+                    "XbpsRepoEngine",
+                    "  Removed package(s) contained %1 desktop entry file(s) — KDE desktop refresh recommended.")
                     .arg(removedDesktopFiles.size()));
         }
     }
@@ -2303,17 +2351,17 @@ XbpsActionResult XbpsRepoEngine::removePackages(const QStringList &packages,
     res.success = true;
     const int totalRemoved = qMax(plan.requestedPackages.size(), allRemovedPkgs.size());
     res.summary = totalRemoved == 1
-        ? QStringLiteral("Removed %1 successfully").arg(plan.requestedPackages.first())
-        : QStringLiteral("Removed %1 XBPS packages successfully").arg(totalRemoved);
+        ? QCoreApplication::translate("XbpsRepoEngine", "Removed %1 successfully").arg(plan.requestedPackages.first())
+        : QCoreApplication::translate("XbpsRepoEngine", "Removed %1 XBPS packages successfully").arg(totalRemoved);
     if (removedUserPaths > 0 || removedEmptyDirs > 0) {
         QStringList extras;
         if (removedUserPaths > 0) {
-            extras.append(QStringLiteral("%1 unused user configs/data").arg(removedUserPaths));
+            extras.append(QCoreApplication::translate("XbpsRepoEngine", "%1 unused user configs/data").arg(removedUserPaths));
         }
         if (removedEmptyDirs > 0) {
-            extras.append(QStringLiteral("%1 empty folders").arg(removedEmptyDirs));
+            extras.append(QCoreApplication::translate("XbpsRepoEngine", "%1 empty folders").arg(removedEmptyDirs));
         }
-        res.summary += QStringLiteral(" (%1 cleaned)").arg(extras.join(QStringLiteral(", ")));
+        res.summary += QCoreApplication::translate("XbpsRepoEngine", " (%1 cleaned)").arg(extras.join(QStringLiteral(", ")));
     }
     return res;
 }

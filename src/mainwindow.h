@@ -17,10 +17,12 @@
 #include <QHash>
 #include <QMainWindow>
 #include <QPointer>
+#include <QSet>
 #include <QVector>
 
 #include <KMessageWidget>
 
+#include <array>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -68,9 +70,12 @@ public:
 
     void setRelaunchHooks(std::function<void()> beforeRelaunch,
                           std::function<void()> afterRelaunchFailed = {});
+    bool shouldStartMaximized() const { return m_startMaximized; }
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private slots:
     void onRescanClicked();
@@ -133,6 +138,9 @@ private:
     void buildUi();
     QWidget *buildBrandHeader();
     QWidget *buildLeftPanel();
+    QWidget *buildApplicationsCategoryPage();
+    QWidget *buildCleanupCategoryPage();
+    QWidget *buildSystemCategoryPage();
     QWidget *buildOverviewPage();
     QWidget *buildOrphansPage();
     QWidget *buildXbpsInstallerPage();
@@ -142,12 +150,21 @@ private:
     QWidget *buildLogPage();
     void buildShortcuts();
     void applyTabTheme();
+    void buildCategoryTabPopup();
+    void navigateTo(int tabIndex, int subIndex = -1);
+    void collapseAllDetailsPanels();
+    void showCategoryTabMenu(int tabIndex);
+    void hideCategoryTabMenu();
+    bool isPointInsideTabPopupHitbox(const QPoint &winPos) const;
+    void ensureActiveWorkspaceLoaded();
+    void updateRescanButtonContext();
 
     void loadSettings();
     void saveSettings();
     void savePreferences();
     bool hasNonDefaultPreferences() const;
     void resetPreferencesToDefaults();
+    QString activeBlockingOperationName() const;
     void applyLanguage(const QString &langCode, bool saveToConfig = true);
     void retranslateUi();
     void setupAutoRefreshTimer();
@@ -172,6 +189,8 @@ private:
     void startSizeWorker();
     void stopSizeWorker();
     void rebuildAppList(const QString &preserveDesktopId = QString());
+    void updateAppSortButtonUi();
+    void applyPathsTreeLockStyle(bool locked);
     void populateSelectedApp();
     void populateOrphansTab();
     void populateAppImagesTab(const QString &preserveSlug = QString());
@@ -228,7 +247,8 @@ private:
     bool confirmFactoryResetNexoidDialog(QWidget *parent,
                                          const QVector<NexoidResetTarget> &targets,
                                          const QStringList &nexoidXbpsPackages,
-                                         bool *removeXbpsPackagesOut) const;
+                                         bool *removeXbpsPackagesOut,
+                                         bool *clearTranslationsOut) const;
     bool confirmFactoryResetFinalDialog(QWidget *parent,
                                         int targetCount,
                                         const QStringList &xbpsPackagesToRemove) const;
@@ -296,7 +316,10 @@ private:
     std::unique_ptr<QTranslator> m_qtTranslator;
     bool m_autoRefreshEnabled = false;
     int m_autoRefreshIntervalSec = 60;
+    bool m_openTabMenuOnHover = false;
+    bool m_blockCloseWhileBusy = true;
     bool m_showTerminalApps = false;
+    bool m_hideHostedApps = false;
     bool m_hideDevLibPackages = true;
     bool m_hideRunitTemplates = true;
     bool m_xbpsSecurityAuditEnabled = true;
@@ -312,7 +335,6 @@ private:
 
     // Core services
     AppImageManager m_appImageManager;
-    AppPathResolver m_resolver;
     ProcessMonitor m_processMonitor;
     ResetEngine m_resetEngine;
     UninstallEngine m_uninstallEngine;
@@ -324,10 +346,13 @@ private:
     bool m_xbpsActionBusy = false;
     bool m_appImageActionBusy = false;
     bool m_appImageBackfillRunning = false;
+    QSet<QString> m_appCommentTranslatingKeys;
+    QSet<QString> m_xbpsDescTranslatingKeys;
     bool m_xbpsCatalogLoaded = false;
     bool m_xbpsCatalogLoading = false;
     bool m_xbpsProgressHiding = false;
     bool m_pendingRescanCompleteBanner = false;
+    bool m_rescanFromAutoRefresh = false;
     quint64 m_xbpsProgressGeneration = 0;
 
     // Async rescan worker, size worker, XBPS catalog worker & periodic auto-refresh timer
@@ -360,6 +385,18 @@ private:
     QLabel *m_brandSubtitleLabel = nullptr;
     QSplitter *m_splitter = nullptr;
     QTabWidget *m_tabs = nullptr;
+    int m_runitAlertCount = 0;
+    QStackedWidget *m_appsSubStack = nullptr;
+    QStackedWidget *m_cleanupSubStack = nullptr;
+    QStackedWidget *m_systemSubStack = nullptr;
+    QFrame *m_tabPopupCard = nullptr;
+    std::array<QPushButton *, 3> m_tabPopupButtons{nullptr, nullptr, nullptr};
+    std::array<int, 3> m_tabPopupSubIndices{0, 1, 2};
+    int m_activeTabMenuIdx = -1;
+    int m_suppressedHoverTabIdx = -1;
+    bool m_tabPopupVisible = false;
+    QSize m_normalWindowSize;
+    bool m_startMaximized = false;
     KMessageWidget *m_messageWidget = nullptr;
     NexoidUi::LoadingOverlay *m_windowLoadingOverlay = nullptr;
     QStringList m_windowLoadingOrder;
@@ -370,6 +407,8 @@ private:
     QLabel *m_appsTitleLabel = nullptr;
     QLineEdit *m_searchEdit = nullptr;
     QComboBox *m_originFilter = nullptr;
+    QPushButton *m_appSortButton = nullptr;
+    bool m_sortAppsBySize = false;
     QListWidget *m_appList = nullptr;
     QGroupBox *m_optionsBox = nullptr;
     QCheckBox *m_optCreateBackup = nullptr;
@@ -397,6 +436,7 @@ private:
     QLabel *m_emptyTitle = nullptr;
     QLabel *m_emptySubtitle = nullptr;
     QTreeWidget *m_pathsTree = nullptr;
+    bool m_pathsTreeLocked = false;
     QFrame *m_detailsCard = nullptr;
     QAbstractButton *m_detailsToggleButton = nullptr;
     QLabel *m_detailsToggleTextLabel = nullptr;
@@ -423,6 +463,7 @@ private:
     QLabel *m_orphanTitleLabel = nullptr;
     QLabel *m_orphanSubtitleLabel = nullptr;
     QLabel *m_orphanSelectedLabel = nullptr;
+    QPushButton *m_orphanSortSizeButton = nullptr;
     QLabel *m_orphanEmptyTitle = nullptr;
     QLabel *m_orphanEmptySub = nullptr;
     QPushButton *m_selectSafeOrphansButton = nullptr;
@@ -553,6 +594,7 @@ private:
     QLabel *m_logPillWarn = nullptr;
     QLabel *m_logPillError = nullptr;
     QLineEdit *m_logSearchEdit = nullptr;
+    QTimer *m_logSearchTimer = nullptr;
     QComboBox *m_logLevelFilter = nullptr;
     QComboBox *m_logCategoryFilter = nullptr;
     QCheckBox *m_logWrapCheck = nullptr;
@@ -568,13 +610,9 @@ private:
     QAction *m_findAction = nullptr;
     QAction *m_copyLogAction = nullptr;
     QAction *m_quitAction = nullptr;
-    QAction *m_tabOverviewAction = nullptr;
-    QAction *m_tabOrphansAction = nullptr;
-    QAction *m_tabXbpsAction = nullptr;
-    QAction *m_tabAppImagesAction = nullptr;
-    QAction *m_tabServicesAction = nullptr;
-    QAction *m_tabMaintenanceAction = nullptr;
-    QAction *m_tabLogAction = nullptr;
+    QAction *m_tabAppsAction = nullptr;
+    QAction *m_tabCleanupAction = nullptr;
+    QAction *m_tabSystemAction = nullptr;
 
     bool m_updatingTree = false;
     bool m_updatingOrphans = false;

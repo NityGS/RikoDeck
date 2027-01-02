@@ -38,35 +38,19 @@ public:
 
     bool isProtectedPath(const QString &absolutePath, bool allowProtectedSystemPaths = false) const;
     const QVector<CuratedRule> &rules() const { return m_rules; }
+    const QSet<QString> &protectedPaths() const { return m_protectedPaths; }
+    const QString &appImageRootDir() const { return m_appImageRootDir; }
 
     static qint64 computePathSize(const QString &path,
                                   int *itemCount = nullptr,
                                   const std::atomic_bool *cancelFlag = nullptr);
 
 private:
-    struct HeuristicDirSnapshot {
-        struct DirIndex {
-            QString dirPath;
-            QHash<QString, QStringList> lowerToNames;
-        };
-        DirIndex configDir;
-        DirIndex cacheDir;
-        DirIndex stateDir;
-        DirIndex shareDir;
-        DirIndex kxmlguiDir;
-        DirIndex homeDotDir;
-    };
-
-    HeuristicDirSnapshot buildHeuristicSnapshot() const;
     void loadRulesFromResource();
-    void resolveInternal(DesktopAppInfo &app,
-                         bool allowProtectedPaths,
-                         const HeuristicDirSnapshot *snapshot) const;
     void resolveCurated(DesktopAppInfo &app, QVector<AppDataPath> &out, bool allowProtectedPaths) const;
     void resolveHeuristics(const DesktopAppInfo &app,
                            QVector<AppDataPath> &out,
-                           bool allowProtectedPaths,
-                           const HeuristicDirSnapshot *snapshot = nullptr) const;
+                           bool allowProtectedPaths) const;
     void addCandidateIfExists(const QString &absolutePath,
                               EntryCategory category,
                               MatchConfidence confidence,
@@ -74,13 +58,11 @@ private:
                               QVector<AppDataPath> &out,
                               bool allowProtectedPaths = false,
                               bool forceUnchecked = false) const;
-    bool isAllowedAppImageDataPath(const QString &cleanedPath) const;
     static void deduplicatePaths(QVector<AppDataPath> &paths);
     static bool defaultSelectionForCategory(EntryCategory category);
 
     QString m_homeDir;
     QString m_appImageRootDir;
-    QSet<QString> m_alwaysProtectedPaths;
     QSet<QString> m_protectedPaths;
     QVector<CuratedRule> m_rules;
     QHash<QString, QVector<int>> m_rulesByDesktopId;

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <QHash>
-#include <QRegularExpression>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -43,10 +42,6 @@ struct MaintenanceExclusion {
     void precompileRegex() const;
     QString displayLabel(bool spanish) const;
     QString displayReason(bool spanish) const;
-
-private:
-    mutable QString m_cachedRegexPattern;
-    mutable QRegularExpression m_cachedRegex;
 };
 
 struct MaintenanceChangeRecord {

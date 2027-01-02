@@ -1,21 +1,21 @@
 #include "maintenancedb.h"
 
+#include "rustbridge.h"
+
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QHostInfo>
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QSaveFile>
-#include <QSet>
 #include <QStandardPaths>
 #include <QUuid>
 
 namespace
 {
-constexpr int kSchemaVersion = 1;
 constexpr int kMaxChangeLogEntries = 250;
 constexpr int kMaxRecentRuns = 50;
 constexpr int kMaxExcludedItemsPerRule = 100;
@@ -41,51 +41,81 @@ QString nowIso()
     return QDateTime::currentDateTime().toString(Qt::ISODate);
 }
 
-MaintenanceExclusion makeBuiltIn(const QString &slug,
-                                 ExclusionScope scope,
-                                 ExclusionMatchType matchType,
-                                 const QString &pattern,
-                                 const QString &labelEn,
-                                 const QString &labelEs,
-                                 const QString &reasonEn,
-                                 const QString &reasonEs,
-                                 const QString &sectionHint)
+MaintenanceExclusion exclusionFromJson(const QJsonObject &obj)
 {
     MaintenanceExclusion e;
-    e.id = QStringLiteral("builtin:") + slug;
-    e.scope = scope;
-    e.matchType = matchType;
-    e.pattern = pattern;
-    e.label = labelEn;
-    e.labelEs = labelEs;
-    e.reason = reasonEn;
-    e.reasonEs = reasonEs;
-    e.sectionHint = sectionHint;
-    e.builtIn = true;
-    e.enabled = true;
+    e.id = obj.value(QStringLiteral("id")).toString();
+    e.scope = MaintenanceDatabase::scopeFromKey(obj.value(QStringLiteral("scope")).toString());
+    e.matchType = MaintenanceDatabase::matchTypeFromKey(obj.value(QStringLiteral("matchType")).toString());
+    e.pattern = obj.value(QStringLiteral("pattern")).toString();
+    e.label = obj.value(QStringLiteral("label")).toString();
+    e.labelEs = obj.value(QStringLiteral("labelEs")).toString();
+    e.reason = obj.value(QStringLiteral("reason")).toString();
+    e.reasonEs = obj.value(QStringLiteral("reasonEs")).toString();
+    e.sectionHint = obj.value(QStringLiteral("sectionHint")).toString();
+    e.sampleLine = obj.value(QStringLiteral("sampleLine")).toString();
+    const QJsonArray itemsArr = obj.value(QStringLiteral("excludedItems")).toArray();
+    for (const QJsonValue &iv : itemsArr) {
+        const QString s = iv.toString();
+        if (!s.isEmpty()) {
+            e.excludedItems.append(s);
+        }
+    }
+    e.builtIn = obj.value(QStringLiteral("builtIn")).toBool(false);
+    e.enabled = obj.value(QStringLiteral("enabled")).toBool(true);
+    e.createdAtIso = obj.value(QStringLiteral("createdAt")).toString();
+    e.lastMatchedAtIso = obj.value(QStringLiteral("lastMatchedAt")).toString();
+    e.matchCount = obj.value(QStringLiteral("matchCount")).toInt(0);
+    e.hostOrigin = obj.value(QStringLiteral("hostOrigin")).toString();
     return e;
+}
+
+QJsonObject exclusionToJson(const MaintenanceExclusion &e)
+{
+    QJsonObject obj;
+    obj.insert(QStringLiteral("id"), e.id);
+    obj.insert(QStringLiteral("scope"), MaintenanceDatabase::scopeToKey(e.scope));
+    obj.insert(QStringLiteral("matchType"), MaintenanceDatabase::matchTypeToKey(e.matchType));
+    obj.insert(QStringLiteral("pattern"), e.pattern);
+    obj.insert(QStringLiteral("label"), e.label);
+    obj.insert(QStringLiteral("labelEs"), e.labelEs);
+    obj.insert(QStringLiteral("reason"), e.reason);
+    obj.insert(QStringLiteral("reasonEs"), e.reasonEs);
+    obj.insert(QStringLiteral("sectionHint"), e.sectionHint);
+    obj.insert(QStringLiteral("sampleLine"), e.sampleLine);
+    QJsonArray itemsArr;
+    for (const QString &it : e.excludedItems) {
+        itemsArr.append(it);
+    }
+    obj.insert(QStringLiteral("excludedItems"), itemsArr);
+    obj.insert(QStringLiteral("builtIn"), e.builtIn);
+    obj.insert(QStringLiteral("enabled"), e.enabled);
+    obj.insert(QStringLiteral("createdAt"), e.createdAtIso);
+    obj.insert(QStringLiteral("lastMatchedAt"), e.lastMatchedAtIso);
+    obj.insert(QStringLiteral("matchCount"), e.matchCount);
+    obj.insert(QStringLiteral("hostOrigin"), e.hostOrigin);
+    return obj;
 }
 } // namespace
 
 bool MaintenanceExclusion::isPatternValid(QString *errorOut) const
 {
-    const QString trimmed = pattern.trimmed();
-    if (trimmed.isEmpty()) {
-        if (errorOut) {
-            *errorOut = QStringLiteral("Pattern cannot be empty.");
-        }
-        return false;
+    QJsonObject req;
+    req.insert(QStringLiteral("match_type"), MaintenanceDatabase::matchTypeToKey(matchType));
+    req.insert(QStringLiteral("pattern"), pattern);
+    const QJsonObject resp = NexoidRust::callJsonObject(&nexoid_maintdb_validate_pattern_json, req);
+    if (resp.value(QStringLiteral("valid")).toBool(false)) {
+        return true;
     }
-    if (matchType == ExclusionMatchType::Regex) {
-        const QRegularExpression re(trimmed, QRegularExpression::CaseInsensitiveOption);
-        if (!re.isValid()) {
-            if (errorOut) {
-                *errorOut = re.errorString();
-            }
-            return false;
+    if (errorOut) {
+        const QString err = resp.value(QStringLiteral("error")).toString();
+        if (err == QLatin1String("EMPTY") || err.isEmpty()) {
+            *errorOut = QCoreApplication::translate("MaintenanceDatabase", "Pattern cannot be empty.");
+        } else {
+            *errorOut = err;
         }
     }
-    return true;
+    return false;
 }
 
 void MaintenanceExclusion::precompileRegex() const
@@ -93,17 +123,11 @@ void MaintenanceExclusion::precompileRegex() const
     if (matchType != ExclusionMatchType::Regex) {
         return;
     }
-    const QString pat = pattern.trimmed();
-    if (pat.isEmpty()) {
-        return;
-    }
-    if (m_cachedRegexPattern != pat) {
-        m_cachedRegex = QRegularExpression(pat, QRegularExpression::CaseInsensitiveOption);
-        if (m_cachedRegex.isValid()) {
-            m_cachedRegex.optimize();
-        }
-        m_cachedRegexPattern = pat;
-    }
+    // Warm the thread-safe Rust O(n) regex cache.
+    QJsonObject req;
+    req.insert(QStringLiteral("match_type"), QStringLiteral("regex"));
+    req.insert(QStringLiteral("pattern"), pattern);
+    (void)NexoidRust::callJsonObject(&nexoid_maintdb_validate_pattern_json, req);
 }
 
 bool MaintenanceExclusion::matches(const QString &text, ExclusionScope queryScope) const
@@ -111,22 +135,18 @@ bool MaintenanceExclusion::matches(const QString &text, ExclusionScope queryScop
     if (!enabled || (scope != ExclusionScope::Any && scope != queryScope)) {
         return false;
     }
-    const QString pat = pattern.trimmed();
-    if (pat.isEmpty() || text.isEmpty()) {
+    if (pattern.trimmed().isEmpty() || text.isEmpty()) {
         return false;
     }
-
-    switch (matchType) {
-    case ExclusionMatchType::Contains:
-        return text.contains(pat, Qt::CaseInsensitive);
-    case ExclusionMatchType::Exact:
-        return text.trimmed().compare(pat, Qt::CaseInsensitive) == 0;
-    case ExclusionMatchType::Regex: {
-        precompileRegex();
-        return m_cachedRegex.isValid() && m_cachedRegex.match(text).hasMatch();
-    }
-    }
-    return false;
+    QJsonObject req;
+    req.insert(QStringLiteral("scope"), MaintenanceDatabase::scopeToKey(scope));
+    req.insert(QStringLiteral("match_type"), MaintenanceDatabase::matchTypeToKey(matchType));
+    req.insert(QStringLiteral("pattern"), pattern);
+    req.insert(QStringLiteral("enabled"), enabled);
+    req.insert(QStringLiteral("text"), text);
+    req.insert(QStringLiteral("query_scope"), MaintenanceDatabase::scopeToKey(queryScope));
+    const QJsonObject resp = NexoidRust::callJsonObject(&nexoid_maintdb_matches_json, req);
+    return resp.value(QStringLiteral("matched")).toBool(false);
 }
 
 QString MaintenanceExclusion::displayLabel(bool spanish) const
@@ -222,363 +242,72 @@ ExclusionMatchType MaintenanceDatabase::matchTypeFromKey(const QString &key)
 
 QString MaintenanceDatabase::cleanDisplayLine(const QString &line)
 {
-    QString s = line.simplified();
-    if (s.isEmpty()) {
-        return {};
-    }
-    static const QRegularExpression spaceBeforeParenRe(QStringLiteral("\\s+\\)"));
-    static const QRegularExpression spaceAfterOpenParenRe(QStringLiteral("\\(\\s+"));
-    static const QRegularExpression spaceAfterOpenBracketRe(QStringLiteral("\\[\\s+"));
-    static const QRegularExpression spaceBeforeCloseBracketRe(QStringLiteral("\\s+\\]"));
-    if (s.contains(QLatin1String(" )"))) {
-        s.replace(spaceBeforeParenRe, QStringLiteral(")"));
-    }
-    if (s.contains(QLatin1String("( "))) {
-        s.replace(spaceAfterOpenParenRe, QStringLiteral("("));
-    }
-    if (s.contains(QLatin1String("[ "))) {
-        s.replace(spaceAfterOpenBracketRe, QStringLiteral("["));
-    }
-    if (s.contains(QLatin1String(" ]"))) {
-        s.replace(spaceBeforeCloseBracketRe, QStringLiteral("]"));
-    }
-    return s;
+    QJsonObject req;
+    req.insert(QStringLiteral("text"), line);
+    return NexoidRust::callJsonObject(&nexoid_maintdb_clean_display_json, req)
+        .value(QStringLiteral("result"))
+        .toString();
 }
 
 QString MaintenanceDatabase::normalizeLogLine(const QString &line)
 {
-    QString norm = line.trimmed();
-    if (norm.isEmpty()) {
-        return {};
-    }
-    static const QRegularExpression isoTsRe(
-        QStringLiteral("^\\d{4}-\\d{2}-\\d{2}[T_ ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z?\\s*"));
-    static const QRegularExpression facRe(
-        QStringLiteral("^[a-z0-9_-]+\\.(?:emerg|alert|crit|err|warn|notice|info|debug):\\s*"));
-    static const QRegularExpression syslogTsRe(
-        QStringLiteral("^[A-Z][a-z]{2}\\s+\\d{1,2}\\s+\\d{2}:\\d{2}:\\d{2}\\s+"));
-    static const QRegularExpression dmesgTsRe(QStringLiteral("^\\[\\s*[\\d.]+\\]\\s*"));
-    static const QRegularExpression pidRe(QStringLiteral("\\b([a-zA-Z0-9_.-]+)\\[\\d+\\]:"));
-    static const QRegularExpression floatTsRe(QStringLiteral("\\[\\d+\\.\\d+\\]"));
-    static const QRegularExpression pairTsRe(QStringLiteral("\\[\\s*\\d+\\]\\[\\s*[\\d.]+\\]"));
-    static const QRegularExpression idRe(QStringLiteral("\\bID=\\d+\\b"));
-
-    if (norm.size() >= 19 && norm.at(0).isDigit() && norm.at(4) == QLatin1Char('-')) {
-        norm.remove(isoTsRe);
-    }
-    if (!norm.isEmpty() && norm.contains(QLatin1Char(':')) && norm.contains(QLatin1Char('.'))) {
-        norm.remove(facRe);
-    }
-    if (norm.size() >= 15 && norm.at(0).isUpper() && norm.at(1).isLower()) {
-        norm.remove(syslogTsRe);
-    }
-    if (norm.startsWith(QLatin1Char('['))) {
-        norm.remove(dmesgTsRe);
-    }
-    if (norm.contains(QLatin1Char('['))) {
-        if (norm.contains(QLatin1String("]:"))) {
-            norm.replace(pidRe, QStringLiteral("\\1[<pid>]:"));
-        }
-        if (norm.contains(QLatin1Char('.'))) {
-            norm.replace(floatTsRe, QStringLiteral("[<ts>]"));
-        }
-        if (norm.contains(QLatin1String("]["))) {
-            norm.replace(pairTsRe, QStringLiteral("[<pid>][<ts>]"));
-        }
-    }
-    if (norm.contains(QLatin1String("ID="))) {
-        norm.replace(idRe, QStringLiteral("ID=<id>"));
-    }
-    norm = cleanDisplayLine(norm);
-    if (norm.size() > 180) {
-        norm.truncate(180);
-    }
-    return norm.trimmed();
+    QJsonObject req;
+    req.insert(QStringLiteral("text"), line);
+    return NexoidRust::callJsonObject(&nexoid_maintdb_normalize_log_json, req)
+        .value(QStringLiteral("result"))
+        .toString();
 }
 
 QString MaintenanceDatabase::suggestPatternFromResult(ExclusionScope scope, const QString &rawText)
 {
-    QString text = rawText.trimmed();
-    // Strip leading detail bullet markers
-    if (text.startsWith(QStringLiteral("• "))) {
-        text = text.mid(2).trimmed();
-    } else if (text.startsWith(QStringLiteral("· "))) {
-        text = text.mid(2).trimmed();
-    }
-
-    if (scope == ExclusionScope::Log || scope == ExclusionScope::Any) {
-        // Strip "[source] (xN) " prefixes from formatted log detail lines
-        static const QRegularExpression srcPrefixRe(
-            QStringLiteral("^\\[[^\\]]+\\](?:\\s*\\(x\\d+\\))?\\s*"));
-        const bool hadLogSourcePrefix = srcPrefixRe.match(text).hasMatch();
-        text.remove(srcPrefixRe);
-        if (scope == ExclusionScope::Any) {
-            static const QRegularExpression errPrefixRe(QStringLiteral("^ERROR:\\s*"));
-            text.remove(errPrefixRe);
-        }
-        if (scope == ExclusionScope::Log || hadLogSourcePrefix) {
-            text = normalizeLogLine(text);
-            // Trim past the last [<pid>] / [<ts>] placeholder so the pattern matches
-            // both raw and normalized lines across reboots, PIDs, and timestamps.
-            static const QRegularExpression placeholderTokenRe(QStringLiteral("\\[<(?:pid|ts)>\\]"));
-            QRegularExpressionMatchIterator it = placeholderTokenRe.globalMatch(text);
-            int lastEnd = -1;
-            while (it.hasNext()) {
-                lastEnd = it.next().capturedEnd();
-            }
-            if (lastEnd > 0 && lastEnd < text.size()) {
-                QString tail = text.mid(lastEnd);
-                while (tail.startsWith(QLatin1Char(':')) || tail.startsWith(QLatin1Char(' '))) {
-                    tail.remove(0, 1);
-                }
-                if (tail.size() >= 16) {
-                    text = tail.trimmed();
-                }
-            }
-        }
-    } else if (scope == ExclusionScope::Xbps) {
-        // Keep the package + path fragment cleanly (e.g. "rtkit: ... /etc/sv/rtkit/run")
-        static const QRegularExpression errPrefixRe(QStringLiteral("^ERROR:\\s*"));
-        text.remove(errPrefixRe);
-    }
-
-    return text.trimmed();
+    QJsonObject req;
+    req.insert(QStringLiteral("scope"), scopeToKey(scope));
+    req.insert(QStringLiteral("raw_text"), rawText);
+    return NexoidRust::callJsonObject(&nexoid_maintdb_suggest_pattern_json, req)
+        .value(QStringLiteral("result"))
+        .toString();
 }
 
 QString MaintenanceDatabase::buildMergedRegexPattern(ExclusionScope scope, const QStringList &rawItems)
 {
-    QStringList uniquePatterns;
-    QSet<QString> seenLower;
-    for (const QString &raw : rawItems) {
-        const QString pat = suggestPatternFromResult(scope, raw);
-        if (pat.isEmpty()) {
-            continue;
-        }
-        const QString key = pat.toLower();
-        if (!seenLower.contains(key)) {
-            seenLower.insert(key);
-            uniquePatterns.append(pat);
-        }
+    QJsonArray arr;
+    for (const QString &it : rawItems) {
+        arr.append(it);
     }
-    if (uniquePatterns.isEmpty()) {
-        return {};
-    }
-    if (uniquePatterns.size() == 1) {
-        return uniquePatterns.first();
-    }
-    QStringList escaped;
-    escaped.reserve(uniquePatterns.size());
-    for (const QString &pat : uniquePatterns) {
-        escaped.append(QRegularExpression::escape(pat));
-    }
-    return QStringLiteral("(?:") + escaped.join(QLatin1Char('|')) + QLatin1Char(')');
+    QJsonObject req;
+    req.insert(QStringLiteral("scope"), scopeToKey(scope));
+    req.insert(QStringLiteral("raw_items"), arr);
+    return NexoidRust::callJsonObject(&nexoid_maintdb_build_merged_regex_json, req)
+        .value(QStringLiteral("result"))
+        .toString();
 }
 
 QStringList MaintenanceDatabase::splitRegexBranches(const QString &pattern)
 {
-    QString s = pattern.trimmed();
-    if (s.isEmpty()) {
-        return {};
+    QJsonObject req;
+    req.insert(QStringLiteral("text"), pattern);
+    const QJsonArray arr = NexoidRust::callJsonObject(&nexoid_maintdb_split_branches_json, req)
+                               .value(QStringLiteral("branches"))
+                               .toArray();
+    QStringList out;
+    out.reserve(arr.size());
+    for (const QJsonValue &v : arr) {
+        out.append(v.toString());
     }
-    // Unwrap a single outer non-capturing or capturing group: (?:a|b|c) or (a|b|c)
-    while (s.size() >= 3 && s.startsWith(QLatin1Char('(')) && s.endsWith(QLatin1Char(')'))) {
-        int depth = 0;
-        bool escaped = false;
-        bool inClass = false;
-        bool closesAtEnd = true;
-        for (int i = 0; i < s.size(); ++i) {
-            const QChar c = s.at(i);
-            if (escaped) {
-                escaped = false;
-                continue;
-            }
-            if (c == QLatin1Char('\\')) {
-                escaped = true;
-                continue;
-            }
-            if (c == QLatin1Char('[') && !inClass) {
-                inClass = true;
-            } else if (c == QLatin1Char(']') && inClass) {
-                inClass = false;
-            } else if (!inClass) {
-                if (c == QLatin1Char('(')) {
-                    ++depth;
-                } else if (c == QLatin1Char(')')) {
-                    --depth;
-                    if (depth == 0 && i < s.size() - 1) {
-                        closesAtEnd = false;
-                        break;
-                    }
-                }
-            }
-        }
-        if (!closesAtEnd || depth != 0) {
-            break;
-        }
-        if (s.startsWith(QStringLiteral("(?:"))) {
-            s = s.mid(3, s.size() - 4);
-        } else {
-            s = s.mid(1, s.size() - 2);
-        }
-    }
-
-    QStringList branches;
-    QString cur;
-    int depth = 0;
-    bool escaped = false;
-    bool inClass = false;
-    for (int i = 0; i < s.size(); ++i) {
-        const QChar c = s.at(i);
-        if (escaped) {
-            cur.append(c);
-            escaped = false;
-            continue;
-        }
-        if (c == QLatin1Char('\\')) {
-            cur.append(c);
-            escaped = true;
-            continue;
-        }
-        if (c == QLatin1Char('[') && !inClass) {
-            inClass = true;
-            cur.append(c);
-        } else if (c == QLatin1Char(']') && inClass) {
-            inClass = false;
-            cur.append(c);
-        } else if (!inClass && c == QLatin1Char('(')) {
-            ++depth;
-            cur.append(c);
-        } else if (!inClass && c == QLatin1Char(')')) {
-            if (depth > 0) --depth;
-            cur.append(c);
-        } else if (!inClass && depth == 0 && c == QLatin1Char('|')) {
-            const QString trimmed = cur.trimmed();
-            if (!trimmed.isEmpty()) {
-                branches.append(trimmed);
-            }
-            cur.clear();
-        } else {
-            cur.append(c);
-        }
-    }
-    const QString tail = cur.trimmed();
-    if (!tail.isEmpty()) {
-        branches.append(tail);
-    }
-    return branches;
+    return out;
 }
 
 QVector<MaintenanceExclusion> MaintenanceDatabase::builtInDefaults()
 {
-    // Minimal, community-verified universal Void Linux + KDE Plasma 6 benign notices.
-    // Hardware- or host-specific quirks (Wi-Fi, BIOS ACPI/WMI, NIC ASPM, custom /etc/sv files, etc.)
-    // are intentionally left out so each user adds only what belongs to their own PC via Results -> Exclude.
-    QVector<MaintenanceExclusion> list;
-    list.reserve(9);
-
-    const QString logSec = QStringLiteral("Smart Log Analysis");
-    const QString gpuSec = QStringLiteral("DKMS, GPU & Session");
-
-    list.append(makeBuiltIn(
-        QStringLiteral("kde-dbus-locale-c"),
-        ExclusionScope::Log,
-        ExclusionMatchType::Regex,
-        QStringLiteral("(?:org\\.kde\\.\\S+.*Detected locale \"C\"|Detected locale \"C\" with character encoding \"ANSI_X3\\.4-1968\")"),
-        QStringLiteral("KDE / Qt6 D-Bus helper locale 'C' fallback"),
-        QStringLiteral("Fallback de idioma 'C' en auxiliares D-Bus de KDE / Qt6"),
-        QStringLiteral("Harmless Qt6 fallback emitted when system D-Bus helpers run under Void's default C locale."),
-        QStringLiteral("Aviso inofensivo de Qt6 cuando los auxiliares D-Bus del sistema se ejecutan con la configuración regional C de Void."),
-        logSec));
-
-    list.append(makeBuiltIn(
-        QStringLiteral("ufw-block"),
-        ExclusionScope::Log,
-        ExclusionMatchType::Regex,
-        QStringLiteral("\\[UFW BLOCK\\]"),
-        QStringLiteral("UFW firewall normal block log ([UFW BLOCK])"),
-        QStringLiteral("Registro normal de bloqueo del cortafuegos UFW ([UFW BLOCK])"),
-        QStringLiteral("Standard packet-drop log produced by UFW when blocking unsolicited traffic."),
-        QStringLiteral("Registro estándar generado por UFW al bloquear tráfico no solicitado."),
-        logSec));
-
-    list.append(makeBuiltIn(
-        QStringLiteral("nm-modemmanager-absent"),
-        ExclusionScope::Log,
-        ExclusionMatchType::Regex,
-        QStringLiteral("modem-manager: error poking ModemManager:.*ServiceUnknown"),
-        QStringLiteral("NetworkManager ModemManager unavailable (no cellular modem)"),
-        QStringLiteral("ModemManager no disponible en NetworkManager (sin módem celular)"),
-        QStringLiteral("Expected on Void Linux desktops/laptops using NetworkManager without a cellular WWAN modem."),
-        QStringLiteral("Esperado en equipos Void Linux con NetworkManager sin módem celular WWAN."),
-        logSec));
-
-    list.append(makeBuiltIn(
-        QStringLiteral("nm-shutdown-dispatcher"),
-        ExclusionScope::Log,
-        ExclusionMatchType::Regex,
-        QStringLiteral("NetworkManager\\[(?:\\d+|<pid>)\\]:\\s+<warn>\\s+\\[(?:[\\d.]+|<ts>)\\]\\s+dispatcher:\\s+\\(\\d+\\)\\s+failed\\s+\\(after\\s+[\\d.]+\\s+sec\\):\\s+The connection is closed"),
-        QStringLiteral("NetworkManager shutdown dispatcher D-Bus closed race (runit teardown)"),
-        QStringLiteral("Cierre D-Bus del dispatcher de NetworkManager al apagar (runit)"),
-        QStringLiteral("Harmless race condition during runit shutdown when D-Bus stops before NetworkManager dispatcher."),
-        QStringLiteral("Condición de carrera inofensiva durante el apagado de runit cuando D-Bus se detiene antes que el dispatcher."),
-        logSec));
-
-    list.append(makeBuiltIn(
-        QStringLiteral("nvidia-out-of-tree-taint"),
-        ExclusionScope::Log,
-        ExclusionMatchType::Regex,
-        QStringLiteral("(?:loading out-of-tree module taints kernel\\.|module license 'NVIDIA' taints kernel\\.|module verification failed: signature and/or required key missing - tainting kernel|NVRM:\\s+loading NVIDIA UNIX (?:Open )?Kernel Module)"),
-        QStringLiteral("Out-of-tree / DKMS kernel module load & taint notice"),
-        QStringLiteral("Aviso de carga / taint de módulo del kernel externo o DKMS"),
-        QStringLiteral("Standard Linux kernel notice and NVIDIA driver startup banner when loading proprietary or DKMS modules on Void Linux."),
-        QStringLiteral("Aviso estándar del kernel Linux y banner de inicio del controlador NVIDIA al cargar módulos propietarios o DKMS en Void Linux."),
-        logSec));
-
-    list.append(makeBuiltIn(
-        QStringLiteral("sudo-noninteractive-probe"),
-        ExclusionScope::Log,
-        ExclusionMatchType::Regex,
-        QStringLiteral("sudo:\\s*(pam_unix\\(sudo:auth\\): (conversation failed|auth could not identify password)|.*a password is required\\s*;.*COMMAND=(/usr/)?s?bin/true)"),
-        QStringLiteral("Non-interactive sudo probe (sudo -n true)"),
-        QStringLiteral("Sondeo no interactivo de sudo (sudo -n true)"),
-        QStringLiteral("Normal PAM log when tools check whether sudo credentials are already cached."),
-        QStringLiteral("Registro PAM normal cuando una herramienta comprueba si las credenciales de sudo siguen en caché."),
-        logSec));
-
-    list.append(makeBuiltIn(
-        QStringLiteral("elogind-inhibit-inprogress"),
-        ExclusionScope::Log,
-        ExclusionMatchType::Regex,
-        QStringLiteral("org\\.freedesktop\\.login1\\.OperationInProgress"),
-        QStringLiteral("elogind suspend/shutdown inhibitor lock transition (OperationInProgress)"),
-        QStringLiteral("Transición de bloqueo inhibidor de elogind al suspender/apagar (OperationInProgress)"),
-        QStringLiteral("Benign UPower / NetworkManager race on Void Linux when a sleep or shutdown transition is already in progress."),
-        QStringLiteral("Condición de carrera inofensiva de UPower / NetworkManager en Void Linux cuando ya hay una suspensión o apagado en curso."),
-        logSec));
-
-    list.append(makeBuiltIn(
-        QStringLiteral("chronyd-offline-jump"),
-        ExclusionScope::Log,
-        ExclusionMatchType::Regex,
-        QStringLiteral("chronyd\\[(?:\\d+|<pid>)\\]:\\s+(?:Forward time jump detected!|Can't synchronise: no selectable sources)"),
-        QStringLiteral("chronyd offline / wake-from-sleep clock sync notice"),
-        QStringLiteral("Aviso de sincronización de chronyd sin red o tras despertar"),
-        QStringLiteral("Normal chrony notice on Void Linux right after boot or waking from suspend before network connectivity returns."),
-        QStringLiteral("Aviso normal de chrony en Void Linux justo tras arrancar o despertar de suspensión antes de recuperar la red."),
-        logSec));
-
-    list.append(makeBuiltIn(
-        QStringLiteral("check-portal-idle"),
-        ExclusionScope::Check,
-        ExclusionMatchType::Contains,
-        QStringLiteral("xdg-desktop-portal-kde"),
-        QStringLiteral("xdg-desktop-portal-kde idle (D-Bus on-demand activation intact)"),
-        QStringLiteral("xdg-desktop-portal-kde inactivo (activación D-Bus bajo demanda intacta)"),
-        QStringLiteral("KDE Plasma activates xdg-desktop-portal-kde automatically via D-Bus on first portal request."),
-        QStringLiteral("KDE Plasma activa xdg-desktop-portal-kde automáticamente mediante D-Bus ante la primera solicitud."),
-        gpuSec));
-
-    return list;
+    const QJsonArray arr = NexoidRust::callJsonArray(&nexoid_maintdb_defaults_json, QJsonObject{});
+    QVector<MaintenanceExclusion> out;
+    out.reserve(arr.size());
+    for (const QJsonValue &v : arr) {
+        if (v.isObject()) {
+            out.append(exclusionFromJson(v.toObject()));
+        }
+    }
+    return out;
 }
 
 bool MaintenanceDatabase::load(const QString &filePath)
@@ -592,145 +321,54 @@ bool MaintenanceDatabase::load(const QString &filePath)
         return false;
     }
 
-    QFile file(filePath);
-    if (!file.exists()) {
-        return true;
-    }
-    if (!file.open(QIODevice::ReadOnly)) {
+    QJsonObject req;
+    req.insert(QStringLiteral("path"), filePath);
+    const QJsonObject resp = NexoidRust::callJsonObject(&nexoid_maintdb_load_file_json, req);
+    if (!resp.value(QStringLiteral("ok")).toBool(false)) {
         return false;
     }
+    const QJsonObject dbObj = resp.value(QStringLiteral("db")).toObject();
 
-    QJsonParseError err;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &err);
-    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
-        return false;
-    }
-
-    const QJsonObject root = doc.object();
-
-    // Host profile
-    if (root.value(QStringLiteral("hostProfile")).isObject()) {
-        const QJsonObject hp = root.value(QStringLiteral("hostProfile")).toObject();
-        m_hostProfile.hostname = hp.value(QStringLiteral("hostname")).toString();
-        m_hostProfile.kernel = hp.value(QStringLiteral("kernel")).toString();
-        m_hostProfile.rootFs = hp.value(QStringLiteral("rootFs")).toString();
-        m_hostProfile.hasBattery = hp.value(QStringLiteral("hasBattery")).toBool(false);
-        m_hostProfile.hasFlatpak = hp.value(QStringLiteral("hasFlatpak")).toBool(false);
-        m_hostProfile.updatedAtIso = hp.value(QStringLiteral("updatedAt")).toString();
-        const QJsonArray gpuArr = hp.value(QStringLiteral("gpus")).toArray();
-        for (const QJsonValue &v : gpuArr) {
-            const QString g = v.toString().trimmed();
-            if (!g.isEmpty()) {
-                m_hostProfile.gpus.append(g);
-            }
+    const QJsonObject hp = dbObj.value(QStringLiteral("hostProfile")).toObject();
+    m_hostProfile.hostname = hp.value(QStringLiteral("hostname")).toString();
+    m_hostProfile.kernel = hp.value(QStringLiteral("kernel")).toString();
+    m_hostProfile.rootFs = hp.value(QStringLiteral("rootFs")).toString();
+    m_hostProfile.hasBattery = hp.value(QStringLiteral("hasBattery")).toBool(false);
+    m_hostProfile.hasFlatpak = hp.value(QStringLiteral("hasFlatpak")).toBool(false);
+    m_hostProfile.updatedAtIso = hp.value(QStringLiteral("updatedAt")).toString();
+    for (const QJsonValue &v : hp.value(QStringLiteral("gpus")).toArray()) {
+        const QString g = v.toString().trimmed();
+        if (!g.isEmpty()) {
+            m_hostProfile.gpus.append(g);
         }
     }
 
-    // Index built-ins so saved user overrides (enabled state, stats, samples) merge cleanly.
-    QHash<QString, int> builtInIndex;
-    for (int i = 0; i < m_exclusions.size(); ++i) {
-        builtInIndex.insert(m_exclusions[i].id, i);
-    }
-
-    const QJsonArray exclArr = root.value(QStringLiteral("exclusions")).toArray();
-    for (const QJsonValue &val : exclArr) {
-        if (!val.isObject()) {
-            continue;
-        }
-        const QJsonObject obj = val.toObject();
-        const QString id = obj.value(QStringLiteral("id")).toString().trimmed();
-        if (id.isEmpty()) {
-            continue;
-        }
-
-        if (builtInIndex.contains(id)) {
-            MaintenanceExclusion &target = m_exclusions[builtInIndex.value(id)];
-            target.enabled = obj.value(QStringLiteral("enabled")).toBool(true);
-            target.matchCount = qMax(0, obj.value(QStringLiteral("matchCount")).toInt(0));
-            target.lastMatchedAtIso = obj.value(QStringLiteral("lastMatchedAt")).toString();
-            const QString savedSample = obj.value(QStringLiteral("sampleLine")).toString();
-            if (!savedSample.isEmpty()) {
-                target.sampleLine = savedSample;
-            }
-            QStringList loadedItems;
-            const QJsonArray itemsArr = obj.value(QStringLiteral("excludedItems")).toArray();
-            for (const QJsonValue &iv : itemsArr) {
-                const QString s = iv.toString().trimmed();
-                if (!s.isEmpty()) {
-                    loadedItems.append(s);
-                }
-            }
-            if (!loadedItems.isEmpty()) {
-                appendUniqueExcludedItems(target.excludedItems, loadedItems);
-            } else if (!target.sampleLine.isEmpty()) {
-                appendUniqueExcludedItems(target.excludedItems, {target.sampleLine});
-            }
-            continue;
-        }
-
-        if (obj.value(QStringLiteral("builtIn")).toBool(false)) {
-            // Retired built-in from an older version — skip cleanly.
-            continue;
-        }
-
-        MaintenanceExclusion manual;
-        manual.id = id;
-        manual.scope = scopeFromKey(obj.value(QStringLiteral("scope")).toString());
-        manual.matchType = matchTypeFromKey(obj.value(QStringLiteral("matchType")).toString());
-        manual.pattern = obj.value(QStringLiteral("pattern")).toString();
-        manual.label = obj.value(QStringLiteral("label")).toString();
-        manual.labelEs = obj.value(QStringLiteral("labelEs")).toString();
-        manual.reason = obj.value(QStringLiteral("reason")).toString();
-        manual.reasonEs = obj.value(QStringLiteral("reasonEs")).toString();
-        manual.sectionHint = obj.value(QStringLiteral("sectionHint")).toString();
-        manual.sampleLine = obj.value(QStringLiteral("sampleLine")).toString();
-        const QJsonArray itemsArr = obj.value(QStringLiteral("excludedItems")).toArray();
-        QStringList loadedItems;
-        for (const QJsonValue &iv : itemsArr) {
-            const QString s = iv.toString().trimmed();
-            if (!s.isEmpty()) {
-                loadedItems.append(s);
-            }
-        }
-        if (!loadedItems.isEmpty()) {
-            appendUniqueExcludedItems(manual.excludedItems, loadedItems);
-        } else if (!manual.sampleLine.trimmed().isEmpty()) {
-            appendUniqueExcludedItems(manual.excludedItems, {manual.sampleLine});
-        }
-        manual.builtIn = false;
-        manual.enabled = obj.value(QStringLiteral("enabled")).toBool(true);
-        manual.createdAtIso = obj.value(QStringLiteral("createdAt")).toString();
-        manual.lastMatchedAtIso = obj.value(QStringLiteral("lastMatchedAt")).toString();
-        manual.matchCount = qMax(0, obj.value(QStringLiteral("matchCount")).toInt(0));
-        manual.hostOrigin = obj.value(QStringLiteral("hostOrigin")).toString();
-        if (!manual.pattern.trimmed().isEmpty()) {
-            m_exclusions.append(manual);
+    m_exclusions.clear();
+    for (const QJsonValue &v : dbObj.value(QStringLiteral("exclusions")).toArray()) {
+        if (v.isObject()) {
+            m_exclusions.append(exclusionFromJson(v.toObject()));
         }
     }
 
-    const QJsonArray changeArr = root.value(QStringLiteral("changeLog")).toArray();
-    for (const QJsonValue &val : changeArr) {
-        if (!val.isObject()) {
+    for (const QJsonValue &v : dbObj.value(QStringLiteral("changeLog")).toArray()) {
+        if (!v.isObject()) {
             continue;
         }
-        const QJsonObject obj = val.toObject();
+        const QJsonObject obj = v.toObject();
         MaintenanceChangeRecord rec;
         rec.timestampIso = obj.value(QStringLiteral("timestamp")).toString();
         rec.action = obj.value(QStringLiteral("action")).toString();
         rec.exclusionId = obj.value(QStringLiteral("exclusionId")).toString();
         rec.summary = obj.value(QStringLiteral("summary")).toString();
         rec.host = obj.value(QStringLiteral("host")).toString();
-        if (!rec.action.isEmpty()) {
-            m_changeLog.append(rec);
-        }
+        m_changeLog.append(rec);
     }
 
-    const QJsonArray runsArr = root.value(QStringLiteral("recentRuns")).toArray();
-    for (const QJsonValue &val : runsArr) {
-        if (!val.isObject()) {
+    for (const QJsonValue &v : dbObj.value(QStringLiteral("recentRuns")).toArray()) {
+        if (!v.isObject()) {
             continue;
         }
-        const QJsonObject obj = val.toObject();
+        const QJsonObject obj = v.toObject();
         MaintenanceRunRecord rec;
         rec.timestampIso = obj.value(QStringLiteral("timestamp")).toString();
         rec.mode = obj.value(QStringLiteral("mode")).toString();
@@ -740,9 +378,7 @@ bool MaintenanceDatabase::load(const QString &filePath)
         rec.critCount = obj.value(QStringLiteral("critCount")).toInt(0);
         rec.excludedCount = obj.value(QStringLiteral("excludedCount")).toInt(0);
         rec.freedBytes = static_cast<qint64>(obj.value(QStringLiteral("freedBytes")).toDouble(0.0));
-        if (!rec.mode.isEmpty()) {
-            m_recentRuns.append(rec);
-        }
+        m_recentRuns.append(rec);
     }
 
     return true;
@@ -774,35 +410,7 @@ bool MaintenanceDatabase::save(const QString &filePath) const
 
     QJsonArray exclArr;
     for (const MaintenanceExclusion &e : m_exclusions) {
-        QJsonObject obj;
-        obj.insert(QStringLiteral("id"), e.id);
-        obj.insert(QStringLiteral("scope"), scopeToKey(e.scope));
-        obj.insert(QStringLiteral("matchType"), matchTypeToKey(e.matchType));
-        obj.insert(QStringLiteral("pattern"), e.pattern);
-        obj.insert(QStringLiteral("label"), e.label);
-        if (!e.labelEs.isEmpty()) {
-            obj.insert(QStringLiteral("labelEs"), e.labelEs);
-        }
-        obj.insert(QStringLiteral("reason"), e.reason);
-        if (!e.reasonEs.isEmpty()) {
-            obj.insert(QStringLiteral("reasonEs"), e.reasonEs);
-        }
-        obj.insert(QStringLiteral("sectionHint"), e.sectionHint);
-        obj.insert(QStringLiteral("sampleLine"), e.sampleLine);
-        if (!e.excludedItems.isEmpty()) {
-            QJsonArray itemsArr;
-            for (const QString &it : e.excludedItems) {
-                itemsArr.append(it);
-            }
-            obj.insert(QStringLiteral("excludedItems"), itemsArr);
-        }
-        obj.insert(QStringLiteral("builtIn"), e.builtIn);
-        obj.insert(QStringLiteral("enabled"), e.enabled);
-        obj.insert(QStringLiteral("createdAt"), e.createdAtIso);
-        obj.insert(QStringLiteral("lastMatchedAt"), e.lastMatchedAtIso);
-        obj.insert(QStringLiteral("matchCount"), e.matchCount);
-        obj.insert(QStringLiteral("hostOrigin"), e.hostOrigin);
-        exclArr.append(obj);
+        exclArr.append(exclusionToJson(e));
     }
 
     QJsonArray changeArr;
@@ -826,22 +434,29 @@ bool MaintenanceDatabase::save(const QString &filePath) const
         obj.insert(QStringLiteral("warnCount"), r.warnCount);
         obj.insert(QStringLiteral("critCount"), r.critCount);
         obj.insert(QStringLiteral("excludedCount"), r.excludedCount);
-        obj.insert(QStringLiteral("freedBytes"), static_cast<double>(r.freedBytes));
+        obj.insert(QStringLiteral("freedBytes"), static_cast<qint64>(r.freedBytes));
         runsArr.append(obj);
     }
 
-    QJsonObject root;
-    root.insert(QStringLiteral("schemaVersion"), kSchemaVersion);
-    root.insert(QStringLiteral("hostProfile"), hp);
-    root.insert(QStringLiteral("exclusions"), exclArr);
-    root.insert(QStringLiteral("changeLog"), changeArr);
-    root.insert(QStringLiteral("recentRuns"), runsArr);
+    QJsonObject dbObj;
+    dbObj.insert(QStringLiteral("schemaVersion"), 1);
+    dbObj.insert(QStringLiteral("hostProfile"), hp);
+    dbObj.insert(QStringLiteral("exclusions"), exclArr);
+    dbObj.insert(QStringLiteral("changeLog"), changeArr);
+    dbObj.insert(QStringLiteral("recentRuns"), runsArr);
 
+    QJsonObject req;
+    req.insert(QStringLiteral("db"), dbObj);
+    const QJsonObject resp = NexoidRust::callJsonObject(&nexoid_maintdb_serialize_json, req);
+    if (!resp.value(QStringLiteral("ok")).toBool(false)) {
+        return false;
+    }
+
+    const QByteArray payload = resp.value(QStringLiteral("json")).toString().toUtf8();
     QSaveFile out(filePath);
     if (!out.open(QIODevice::WriteOnly)) {
         return false;
     }
-    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
     if (out.write(payload) != payload.size()) {
         out.cancelWriting();
         return false;
@@ -851,81 +466,18 @@ bool MaintenanceDatabase::save(const QString &filePath) const
 
 MaintenanceBackupInfo MaintenanceDatabase::inspectBackup(const QString &backupPath)
 {
+    QJsonObject req;
+    req.insert(QStringLiteral("path"), backupPath);
+    const QJsonObject obj = NexoidRust::callJsonObject(&nexoid_maintdb_inspect_backup_json, req);
     MaintenanceBackupInfo info;
-    if (backupPath.trimmed().isEmpty()) {
-        info.error = QStringLiteral("Backup file path is empty.");
-        return info;
-    }
-
-    QFile f(backupPath);
-    if (!f.exists()) {
-        info.error = QStringLiteral("Backup file does not exist.");
-        return info;
-    }
-    if (!f.open(QIODevice::ReadOnly)) {
-        info.error = QStringLiteral("Could not open backup file: %1").arg(f.errorString());
-        return info;
-    }
-
-    QJsonParseError parseErr;
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &parseErr);
-    if (parseErr.error != QJsonParseError::NoError || !doc.isObject()) {
-        info.error = QStringLiteral("Invalid JSON file: %1").arg(parseErr.errorString());
-        return info;
-    }
-
-    const QJsonObject root = doc.object();
-    if (!root.contains(QStringLiteral("exclusions")) || !root.value(QStringLiteral("exclusions")).isArray()) {
-        info.error = QStringLiteral("File is not a Nexoid Maintenance exclusions backup (missing 'exclusions' array).");
-        return info;
-    }
-
-    info.schemaVersion = root.value(QStringLiteral("schemaVersion")).toInt(1);
-    if (root.value(QStringLiteral("hostProfile")).isObject()) {
-        info.hostOrigin = root.value(QStringLiteral("hostProfile")).toObject().value(QStringLiteral("hostname")).toString().trimmed();
-    }
-
-    QSet<QString> knownBuiltIns;
-    for (const MaintenanceExclusion &b : builtInDefaults()) {
-        knownBuiltIns.insert(b.id);
-    }
-
-    const QJsonArray arr = root.value(QStringLiteral("exclusions")).toArray();
-    for (const QJsonValue &val : arr) {
-        if (!val.isObject()) {
-            continue;
-        }
-        const QJsonObject obj = val.toObject();
-        const QString id = obj.value(QStringLiteral("id")).toString().trimmed();
-        if (id.isEmpty()) {
-            continue;
-        }
-        if (knownBuiltIns.contains(id)) {
-            info.builtInCount++;
-            if (!obj.value(QStringLiteral("enabled")).toBool(true)) {
-                info.disabledBuiltInCount++;
-            }
-            continue;
-        }
-        if (obj.value(QStringLiteral("builtIn")).toBool(false)) {
-            continue;
-        }
-
-        MaintenanceExclusion candidate;
-        candidate.scope = scopeFromKey(obj.value(QStringLiteral("scope")).toString());
-        candidate.matchType = matchTypeFromKey(obj.value(QStringLiteral("matchType")).toString());
-        candidate.pattern = obj.value(QStringLiteral("pattern")).toString().trimmed();
-        if (!candidate.isPatternValid()) {
-            info.invalidPatternCount++;
-            continue;
-        }
-        info.manualCount++;
-        if (info.hostOrigin.isEmpty()) {
-            info.hostOrigin = obj.value(QStringLiteral("hostOrigin")).toString().trimmed();
-        }
-    }
-
-    info.valid = true;
+    info.valid = obj.value(QStringLiteral("valid")).toBool(false);
+    info.error = obj.value(QStringLiteral("error")).toString();
+    info.schemaVersion = obj.value(QStringLiteral("schemaVersion")).toInt(0);
+    info.builtInCount = obj.value(QStringLiteral("builtInCount")).toInt(0);
+    info.manualCount = obj.value(QStringLiteral("manualCount")).toInt(0);
+    info.disabledBuiltInCount = obj.value(QStringLiteral("disabledBuiltInCount")).toInt(0);
+    info.invalidPatternCount = obj.value(QStringLiteral("invalidPatternCount")).toInt(0);
+    info.hostOrigin = obj.value(QStringLiteral("hostOrigin")).toString();
     return info;
 }
 
@@ -1081,7 +633,6 @@ const MaintenanceExclusion *MaintenanceDatabase::findDuplicate(ExclusionScope sc
 const MaintenanceExclusion *MaintenanceDatabase::findMatchingExclusion(ExclusionScope scope,
                                                                        const QString &text) const
 {
-    // Prefer user-defined manual exclusions first, then built-ins.
     for (int pass = 0; pass < 2; ++pass) {
         const bool wantBuiltIn = (pass == 1);
         for (const MaintenanceExclusion &e : m_exclusions) {

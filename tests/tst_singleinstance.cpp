@@ -24,6 +24,7 @@ private slots:
         SingleInstanceGuard secondary(name);
         QVERIFY(!secondary.tryAcquire());
         QVERIFY(!secondary.isPrimary());
+        QCOMPARE(secondary.existingPid(), QCoreApplication::applicationPid());
 
         QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 1, 1000);
     }
@@ -41,6 +42,20 @@ private slots:
         SingleInstanceGuard relaunched(name);
         QVERIFY(relaunched.tryAcquire());
         QVERIFY(relaunched.isPrimary());
+    }
+
+    void testNotifyRunningInstanceTriggersSignal()
+    {
+        const QString name = QStringLiteral("nexoid-test-%1")
+                                 .arg(QUuid::createUuid().toString(QUuid::Id128).left(12));
+
+        SingleInstanceGuard primary(name);
+        QSignalSpy spy(&primary, &SingleInstanceGuard::activationRequested);
+        QVERIFY(primary.tryAcquire());
+
+        SingleInstanceGuard secondary(name);
+        QVERIFY(secondary.notifyRunningInstance());
+        QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 1, 1000);
     }
 
     void testDefaultServerNameIsNonEmptyAndStable()

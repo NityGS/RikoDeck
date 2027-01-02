@@ -4,6 +4,7 @@
 #include "kderefreshengine.h"
 #include "maintenancepanel.h"
 #include "runitservicespanel.h"
+#include "translationengine.h"
 #include "uihelpers.h"
 #include "uisound.h"
 #include "xbpscatalogmodel.h"
@@ -19,64 +20,53 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
-#include <QDragEnterEvent>
-#include <QDropEvent>
-#include <QEnterEvent>
-#include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFontMetrics>
-#include <QFormLayout>
 #include <QFrame>
-#include <QGridLayout>
 #include <QGroupBox>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QHoverEvent>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLayout>
 #include <QLibraryInfo>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QLocale>
 #include <QMenu>
-#include <QMimeData>
-#include <QMimeDatabase>
-#include <QPainter>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QResizeEvent>
 #include <QScreen>
-#include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalBlocker>
-#include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStandardPaths>
-#include <QStyledItemDelegate>
 #include <QTabBar>
 #include <QTabWidget>
-#include <QTemporaryFile>
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QThread>
 #include <QTime>
 #include <QTimer>
-#include <QToolButton>
 #include <QTranslator>
 #include <QTreeView>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWindow>
 
-#include <KAboutData>
 #include <KColorScheme>
 #include <KConfigGroup>
 #include <KNotification>
@@ -97,15 +87,20 @@ MainWindow::MainWindow(QWidget *parent)
                       ? QIcon::fromTheme(QStringLiteral("nexoid"),
                                          QIcon::fromTheme(QStringLiteral("edit-clear")))
                       : appIcon);
-    int minMainW = 1551;
-    int minMainH = 871;
+    int minMainW = 1120;
+    int minMainH = 660;
+    int defaultW = 1551;
+    int defaultH = 871;
     if (QScreen *scr = QGuiApplication::primaryScreen()) {
         const QRect avail = scr->availableGeometry();
-        minMainW = qMin(minMainW, qMax(1120, static_cast<int>(avail.width() * 0.94)));
-        minMainH = qMin(minMainH, qMax(660, static_cast<int>(avail.height() * 0.90)));
+        minMainW = qMin(minMainW, qMax(860, static_cast<int>(avail.width() * 0.85)));
+        minMainH = qMin(minMainH, qMax(540, static_cast<int>(avail.height() * 0.80)));
+        defaultW = qMin(defaultW, qMax(minMainW, static_cast<int>(avail.width() * 0.90)));
+        defaultH = qMin(defaultH, qMax(minMainH, static_cast<int>(avail.height() * 0.85)));
     }
     setMinimumSize(minMainW, minMainH);
-    resize(minMainW, minMainH);
+    m_normalWindowSize = QSize(defaultW, defaultH);
+    resize(m_normalWindowSize);
 
     m_sessionStartTime = QDateTime::currentDateTime();
     initializeColors();
@@ -144,6 +139,7 @@ MainWindow::MainWindow(QWidget *parent)
 
 MainWindow::~MainWindow()
 {
+    hideCategoryTabMenu();
     stopRescanWorker();
     stopSizeWorker();
     stopXbpsCatalogWorker();
@@ -230,7 +226,7 @@ void MainWindow::initializeColors()
         m_warnColor = QColor(QStringLiteral("#f67400"));
         m_critColor = QColor(QStringLiteral("#da4453"));
         m_infoColor = dark ? QColor(QStringLiteral("#3daee9")) : QColor(QStringLiteral("#2980b9"));
-        m_mutedColor = dark ? QColor(QStringLiteral("#a1a9b1")) : QColor(QStringLiteral("#55606c"));
+        m_mutedColor = dark ? QColor(QStringLiteral("#9aa4ae")) : QColor(QStringLiteral("#55606c"));
     }
 
     // Nexoid warm golden-amber brand accent (paired with fixed Breeze blue UI controls).
@@ -256,27 +252,18 @@ void MainWindow::buildUi()
     m_tabs = new QTabWidget(central);
     m_tabs->setFocusPolicy(Qt::NoFocus);
     m_tabs->tabBar()->setFocusPolicy(Qt::NoFocus);
-    m_tabs->addTab(buildOverviewPage(), tr("Visible Apps"));
-    m_tabs->addTab(buildXbpsInstallerPage(), tr("XBPS Manager"));
-    m_tabs->addTab(buildAppImagesPage(), tr("AppImage Manager"));
-    m_tabs->addTab(buildOrphansPage(), tr("Orphan Leftovers"));
-    m_tabs->addTab(buildMaintenancePage(), tr("Maintenance"));
-    m_tabs->addTab(buildServicesPage(), tr("Services"));
-    m_tabs->addTab(buildLogPage(), tr("Log"));
+    m_tabs->tabBar()->setMouseTracking(true);
+    m_tabs->tabBar()->setAttribute(Qt::WA_Hover, true);
+    m_tabs->tabBar()->installEventFilter(this);
+    m_tabs->addTab(buildApplicationsCategoryPage(), tr("Applications"));
+    m_tabs->addTab(buildCleanupCategoryPage(), tr("Cleanup"));
+    m_tabs->addTab(buildSystemCategoryPage(), tr("System"));
     m_tabs->setTabToolTip(
-        kTabOverview, tr("Inspect installed launcher applications, manage their configs, caches, and data, reset settings, or cleanly uninstall them."));
+        kTabApplications, tr("Manage installed launcher apps, browse and install Void Linux XBPS packages, and manage isolated AppImages."));
     m_tabs->setTabToolTip(
-        kTabXbps, tr("Browse configured Void Linux XBPS repositories, install packages with automatic dependency detection, sync repos, or remove installed packages cleanly."));
+        kTabCleanup, tr("Run Void Linux + KDE Plasma maintenance diagnostics, cleanups, quick updates, and clean orphan leftovers."));
     m_tabs->setTabToolTip(
-        kTabAppImages, tr("Install AppImages into /nexoidappimg/<app>/ with desktop entries and isolated config/data folders, launch them, or replace them with newer versions."));
-    m_tabs->setTabToolTip(
-        kTabOrphans, tr("Find and safely clean leftover configs, caches, data folders, and Flatpak overrides from uninstalled applications."));
-    m_tabs->setTabToolTip(
-        kTabMaintenance, tr("Run Void Linux + KDE Plasma system diagnostics, log analysis, safe/deep cleanup, quick updates, and manage local exclusion rules."));
-    m_tabs->setTabToolTip(
-        kTabServices, tr("Manage Void Linux runit services in /etc/sv and /var/service, view live /proc or sv status, inspect service files and socklog logs, and detect Plasma/Void service conflicts."));
-    m_tabs->setTabToolTip(
-        kTabLog, tr("View the chronological log of scans, resets, cleanups, package installations, AppImage actions, uninstallations, and KDE desktop refreshes."));
+        kTabSystem, tr("Manage Void Linux runit services in /etc/sv and /var/service and inspect the chronological Nexoid session log."));
     connect(m_tabs, &QTabWidget::currentChanged, this, &MainWindow::onTabChanged);
     applyTabTheme();
     centralLayout->addWidget(m_tabs, 1);
@@ -306,6 +293,8 @@ void MainWindow::buildUi()
     });
 
     setCentralWidget(central);
+    buildCategoryTabPopup();
+    updateRescanButtonContext();
 
     m_windowLoadingOverlay = new LoadingOverlay(this);
     beginWindowLoading(QStringLiteral("rescan"), tr("Analyzing installed applications…"));
@@ -353,26 +342,7 @@ QWidget *MainWindow::buildBrandHeader()
     auto *titleLabel = new QLabel(
         QStringLiteral("Nexoid"),
         brandHeader);
-    static QString soraFamily;
-    if (soraFamily.isEmpty()) {
-        const int fontId = QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/Sora-Bold.ttf"));
-        if (fontId >= 0) {
-            const QStringList families = QFontDatabase::applicationFontFamilies(fontId);
-            if (!families.isEmpty()) {
-                soraFamily = families.first();
-            }
-        }
-    }
-    QFont titleFont = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
-    const qreal titleBasePt = titleFont.pointSizeF() > 0 ? titleFont.pointSizeF() : 9.5;
-    if (!soraFamily.isEmpty()) {
-        titleFont.setFamily(soraFamily);
-    }
-    titleFont.setBold(true);
-    titleFont.setWeight(QFont::Bold);
-    titleFont.setPointSizeF(titleBasePt * 1.75);
-    titleFont.setLetterSpacing(QFont::AbsoluteSpacing, 0.2);
-    titleLabel->setFont(titleFont);
+    titleLabel->setFont(brandWordmarkFont(1.75));
     titleRow->addWidget(titleLabel, 0, Qt::AlignVCenter);
 
     auto *versionBadge = new QLabel(QStringLiteral("v") + QCoreApplication::applicationVersion(), brandHeader);
@@ -437,7 +407,7 @@ QWidget *MainWindow::buildBrandHeader()
 QWidget *MainWindow::buildLeftPanel()
 {
     auto *panel = new QWidget;
-    panel->setMinimumWidth(315);
+    panel->setMinimumWidth(306);
     auto *content = new QVBoxLayout(panel);
     content->setContentsMargins(0, 0, 4, 0);
     content->setSpacing(10);
@@ -508,14 +478,35 @@ QWidget *MainWindow::buildLeftPanel()
     filterRow->addWidget(m_searchEdit, 1);
 
     m_originFilter = new QComboBox(m_appsBox);
+    m_originFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_originFilter->addItem(tr("All"), QStringLiteral("all"));
     m_originFilter->addItem(tr("Flatpak"), QStringLiteral("flatpak"));
     m_originFilter->addItem(tr("XBPS"), QStringLiteral("native"));
     m_originFilter->addItem(tr("AppImage"), QStringLiteral("appimage"));
+    m_originFilter->addItem(tr("Hosted"), QStringLiteral("hosted"));
     m_originFilter->addItem(tr("Local"), QStringLiteral("local"));
     m_originFilter->setToolTip(tr("Filter applications by installation source"));
     connect(m_originFilter, &QComboBox::currentIndexChanged, this, &MainWindow::onFilterChanged);
     filterRow->addWidget(m_originFilter, 0);
+
+    m_appSortButton = new CenteredIconPushButton(
+        QIcon::fromTheme(QStringLiteral("view-sort-descending"),
+                         QIcon::fromTheme(QStringLiteral("view-sort"))),
+        QString(),
+        m_appsBox);
+    m_appSortButton->setCheckable(true);
+    m_appSortButton->setChecked(false);
+    m_appSortButton->setFocusPolicy(Qt::NoFocus);
+    m_appSortButton->setIconSize(QSize(16, 16));
+    const int sortBtnH = qMax(28, m_originFilter->sizeHint().height());
+    m_appSortButton->setFixedSize(sortBtnH, sortBtnH);
+    connect(m_appSortButton, &QPushButton::toggled, this, [this](bool bySize) {
+        m_sortAppsBySize = bySize;
+        updateAppSortButtonUi();
+        rebuildAppList();
+    });
+    updateAppSortButtonUi();
+    filterRow->addWidget(m_appSortButton, 0);
 
     appsLayout->addLayout(filterRow);
 
@@ -546,7 +537,7 @@ QWidget *MainWindow::buildLeftPanel()
             .arg(accent.green())
             .arg(accent.blue())
             .arg(fgCol)
-        + buildBreezeScrollbarCss(QString(), accent, false, 32, 4));
+        + buildBreezeScrollbarCss(QString(), accent, false, 26, 3));
     connect(m_appList, &QListWidget::currentItemChanged, this, &MainWindow::onSelectedAppChanged);
     appsLayout->addWidget(m_appList, 1);
 
@@ -575,11 +566,482 @@ QWidget *MainWindow::buildLeftPanel()
     return panel;
 }
 
+QWidget *MainWindow::buildApplicationsCategoryPage()
+{
+    m_appsSubStack = new QStackedWidget(m_tabs);
+    m_appsSubStack->addWidget(buildOverviewPage());
+    m_appsSubStack->addWidget(buildXbpsInstallerPage());
+    m_appsSubStack->addWidget(buildAppImagesPage());
+    return m_appsSubStack;
+}
+
+QWidget *MainWindow::buildCleanupCategoryPage()
+{
+    m_cleanupSubStack = new QStackedWidget(m_tabs);
+    m_cleanupSubStack->addWidget(buildMaintenancePage());
+    m_cleanupSubStack->addWidget(buildOrphansPage());
+    return m_cleanupSubStack;
+}
+
+QWidget *MainWindow::buildSystemCategoryPage()
+{
+    m_systemSubStack = new QStackedWidget(m_tabs);
+    m_systemSubStack->addWidget(buildServicesPage());
+    m_systemSubStack->addWidget(buildLogPage());
+    return m_systemSubStack;
+}
+
+void MainWindow::buildCategoryTabPopup()
+{
+    const bool dark = palette().color(QPalette::Window).lightness() < 128;
+    const QColor accent = palette().color(QPalette::Active, QPalette::Highlight);
+    const QString cardBg = dark ? QStringLiteral("#232629") : QStringLiteral("#eef1f4");
+    const QString borderCol = dark ? QStringLiteral("#4a5158") : QStringLiteral("#aeb7c0");
+    const QString fgCol = palette().color(QPalette::WindowText).name();
+
+    m_tabPopupCard = new QFrame(this);
+    m_tabPopupCard->setObjectName(QStringLiteral("tabButtonsPopupCard"));
+    m_tabPopupCard->setStyleSheet(
+        QStringLiteral(
+            "QFrame#tabButtonsPopupCard {"
+            "  background-color: %1;"
+            "  border: 1px solid %2;"
+            "  border-radius: 6px;"
+            "}"
+            "QFrame#tabButtonsPopupCard QPushButton {"
+            "  background: transparent;"
+            "  color: %3;"
+            "  border: 1px solid transparent;"
+            "  border-radius: 4px;"
+            "  padding: 5px 12px;"
+            "  text-align: left;"
+            "  outline: none;"
+            "}"
+            "QFrame#tabButtonsPopupCard QPushButton:hover:!checked {"
+            "  background-color: rgba(%4, %5, %6, 28);"
+            "  border: 1px solid rgba(%4, %5, %6, 90);"
+            "}"
+            "QFrame#tabButtonsPopupCard QPushButton:checked {"
+            "  background-color: rgba(%4, %5, %6, %7);"
+            "  border: 1px solid rgba(%4, %5, %6, 175);"
+            "}")
+            .arg(cardBg, borderCol, fgCol)
+            .arg(accent.red())
+            .arg(accent.green())
+            .arg(accent.blue())
+            .arg(dark ? 48 : 36));
+
+    auto *cardLayout = new QVBoxLayout(m_tabPopupCard);
+    cardLayout->setContentsMargins(4, 4, 4, 4);
+    cardLayout->setSpacing(3);
+
+    QFont btnFont = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    btnFont.setWeight(QFont::DemiBold);
+
+    for (int i = 0; i < 3; ++i) {
+        auto *btn = new QPushButton(m_tabPopupCard);
+        btn->setCheckable(true);
+        btn->setAutoDefault(false);
+        btn->setDefault(false);
+        btn->setFocusPolicy(Qt::NoFocus);
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setFont(btnFont);
+        connect(btn, &QPushButton::clicked, this, [this, i]() {
+            const int targetTab = m_activeTabMenuIdx;
+            const int targetSub = m_tabPopupSubIndices[i];
+            hideCategoryTabMenu();
+            if (targetTab >= 0) {
+                navigateTo(targetTab, targetSub);
+            }
+        });
+        cardLayout->addWidget(btn);
+        m_tabPopupButtons[i] = btn;
+    }
+
+    m_tabPopupCard->hide();
+}
+
+void MainWindow::hideCategoryTabMenu()
+{
+    if (!m_tabPopupVisible) {
+        return;
+    }
+    m_tabPopupVisible = false;
+    m_activeTabMenuIdx = -1;
+    if (m_tabPopupCard) {
+        m_tabPopupCard->hide();
+    }
+    if (qApp) {
+        qApp->removeEventFilter(this);
+    }
+}
+
+bool MainWindow::isPointInsideTabPopupHitbox(const QPoint &winPos) const
+{
+    if (!m_tabs || !m_tabPopupCard || m_activeTabMenuIdx < 0) {
+        return false;
+    }
+    const QRect tabLocal = m_tabs->tabBar()->tabRect(m_activeTabMenuIdx);
+    const QRect tabRect(m_tabs->tabBar()->mapTo(this, tabLocal.topLeft()), tabLocal.size());
+    const QRect popupRect = m_tabPopupCard->geometry();
+
+    const int seamLeft = qMin(tabRect.left(), popupRect.left());
+    const int seamRight = qMax(tabRect.right(), popupRect.right());
+    const QRect seamRect(QPoint(seamLeft, tabRect.bottom()),
+                         QPoint(seamRight, popupRect.top()));
+
+    return tabRect.adjusted(-1, -1, 1, 2).contains(winPos)
+        || popupRect.adjusted(-2, -2, 2, 2).contains(winPos)
+        || seamRect.contains(winPos);
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    const QEvent::Type t = event->type();
+    if (t != QEvent::MouseButtonPress && t != QEvent::MouseMove && t != QEvent::HoverMove
+        && t != QEvent::HoverEnter && t != QEvent::Leave && t != QEvent::KeyPress
+        && t != QEvent::WindowDeactivate && t != QEvent::Resize) {
+        return QMainWindow::eventFilter(watched, event);
+    }
+
+    if (m_tabs && watched == m_tabs->tabBar()) {
+        if (t == QEvent::Leave) {
+            m_suppressedHoverTabIdx = -1;
+        } else if (m_openTabMenuOnHover
+                   && (t == QEvent::MouseMove || t == QEvent::HoverMove || t == QEvent::HoverEnter)
+                   && isActiveWindow()
+                   && !QApplication::activeModalWidget()) {
+            const QPoint localPos = (t == QEvent::MouseMove)
+                ? static_cast<const QMouseEvent *>(event)->position().toPoint()
+                : static_cast<const QHoverEvent *>(event)->position().toPoint();
+            const int idx = m_tabs->tabBar()->tabAt(localPos);
+            if (idx != m_suppressedHoverTabIdx) {
+                m_suppressedHoverTabIdx = -1;
+            }
+            if ((idx == kTabApplications || idx == kTabCleanup || idx == kTabSystem)
+                && idx != m_suppressedHoverTabIdx) {
+                if (!m_tabPopupVisible || m_activeTabMenuIdx != idx) {
+                    showCategoryTabMenu(idx);
+                }
+                return false;
+            }
+        } else if (t == QEvent::MouseButtonPress) {
+            const auto *me = static_cast<const QMouseEvent *>(event);
+            if (me->button() != Qt::LeftButton && me->button() != Qt::RightButton) {
+                return QMainWindow::eventFilter(watched, event);
+            }
+            const int idx = m_tabs->tabBar()->tabAt(me->pos());
+            if (idx == kTabApplications || idx == kTabCleanup || idx == kTabSystem) {
+                if (m_tabPopupVisible && m_activeTabMenuIdx == idx) {
+                    m_suppressedHoverTabIdx = idx;
+                    hideCategoryTabMenu();
+                } else {
+                    m_suppressedHoverTabIdx = -1;
+                    showCategoryTabMenu(idx);
+                }
+                return true;
+            }
+            if (m_tabPopupVisible) {
+                hideCategoryTabMenu();
+            }
+            return false;
+        }
+    }
+
+    if (m_tabPopupVisible) {
+        if (t == QEvent::MouseMove) {
+            auto handleWindowMove = [this](const QPoint &winPos) {
+                if (m_openTabMenuOnHover && m_tabs && isActiveWindow() && !QApplication::activeModalWidget()) {
+                    const QPoint tabBarPos = m_tabs->tabBar()->mapFrom(this, winPos);
+                    if (m_tabs->tabBar()->rect().contains(tabBarPos)) {
+                        const int hoverIdx = m_tabs->tabBar()->tabAt(tabBarPos);
+                        if (hoverIdx != m_suppressedHoverTabIdx) {
+                            m_suppressedHoverTabIdx = -1;
+                        }
+                        if ((hoverIdx == kTabApplications || hoverIdx == kTabCleanup || hoverIdx == kTabSystem)
+                            && hoverIdx != m_activeTabMenuIdx
+                            && hoverIdx != m_suppressedHoverTabIdx) {
+                            showCategoryTabMenu(hoverIdx);
+                            return;
+                        }
+                    }
+                }
+                if (!isPointInsideTabPopupHitbox(winPos)) {
+                    hideCategoryTabMenu();
+                }
+            };
+            if (watched == windowHandle()) {
+                handleWindowMove(static_cast<const QMouseEvent *>(event)->position().toPoint());
+            } else if (watched && watched->isWidgetType()) {
+                const auto *w = static_cast<const QWidget *>(watched);
+                if (w == this || isAncestorOf(w)) {
+                    handleWindowMove(w->mapTo(this, static_cast<const QMouseEvent *>(event)->position().toPoint()));
+                }
+            }
+        } else if (t == QEvent::HoverMove && watched && watched->isWidgetType()) {
+            const auto *w = static_cast<const QWidget *>(watched);
+            if (w == this || isAncestorOf(w)) {
+                const QPoint winPos = w->mapTo(this, static_cast<const QHoverEvent *>(event)->position().toPoint());
+                if (!isPointInsideTabPopupHitbox(winPos)) {
+                    hideCategoryTabMenu();
+                }
+            }
+        } else if (t == QEvent::Leave) {
+            if (watched == this || watched == windowHandle()) {
+                m_suppressedHoverTabIdx = -1;
+                hideCategoryTabMenu();
+            }
+        } else if (t == QEvent::KeyPress) {
+            const auto *ke = static_cast<const QKeyEvent *>(event);
+            if (ke->key() == Qt::Key_Escape) {
+                hideCategoryTabMenu();
+                return true;
+            }
+        } else if (t == QEvent::WindowDeactivate || t == QEvent::Resize) {
+            if (watched == this) {
+                m_suppressedHoverTabIdx = -1;
+                hideCategoryTabMenu();
+            }
+        } else if (t == QEvent::MouseButtonPress) {
+            // Skip QWindow (QWidgetWindow) delivery; handle only the real QWidget event.
+            if (!watched || !watched->isWidgetType()) {
+                return QMainWindow::eventFilter(watched, event);
+            }
+            const auto *w = static_cast<const QWidget *>(watched);
+            const auto *me = static_cast<const QMouseEvent *>(event);
+            const bool insidePopup = m_tabPopupCard
+                && (w == m_tabPopupCard
+                    || m_tabPopupCard->isAncestorOf(w)
+                    || ((w == this || isAncestorOf(w))
+                        && m_tabPopupCard->geometry().contains(w->mapTo(this, me->position().toPoint()))));
+            if (!insidePopup) {
+                hideCategoryTabMenu();
+            }
+        }
+    }
+
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::showCategoryTabMenu(int tabIndex)
+{
+    if (!m_tabs || !m_tabPopupCard
+        || (tabIndex != kTabApplications && tabIndex != kTabCleanup && tabIndex != kTabSystem)) {
+        return;
+    }
+
+    int count = 0;
+    auto setChoice = [&](const QString &label, const QString &tip, int subIdx, bool active) {
+        if (count >= 3 || !m_tabPopupButtons[count]) {
+            return;
+        }
+        QPushButton *btn = m_tabPopupButtons[count];
+        const QSignalBlocker blocker(btn);
+        btn->setText(label);
+        btn->setToolTip(tip);
+        btn->setChecked(active);
+        btn->setVisible(true);
+        m_tabPopupSubIndices[count] = subIdx;
+        ++count;
+    };
+
+    const bool tabIsCurrent = (m_tabs->currentIndex() == tabIndex);
+    if (tabIndex == kTabApplications) {
+        const int cur = m_appsSubStack ? m_appsSubStack->currentIndex() : 0;
+        setChoice(tr("Installed", "apps_subtab"),
+                  tr("Inspect installed launcher applications, manage their configs, caches, and data, reset settings, or cleanly uninstall them."),
+                  kSubAppsInstalled,
+                  tabIsCurrent && cur == kSubAppsInstalled);
+        setChoice(tr("XBPS"),
+                  tr("Browse configured Void Linux XBPS repositories, install packages with automatic dependency detection, sync repos, or remove installed packages cleanly."),
+                  kSubAppsXbps,
+                  tabIsCurrent && cur == kSubAppsXbps);
+        setChoice(m_installedAppImages.isEmpty()
+                      ? tr("AppImages")
+                      : tr("AppImages (%1)").arg(m_installedAppImages.size()),
+                  tr("Install AppImages into /nexoidappimg/<app>/ with desktop entries and isolated config/data folders, launch them, or replace them with newer versions."),
+                  kSubAppsAppImages,
+                  tabIsCurrent && cur == kSubAppsAppImages);
+    } else if (tabIndex == kTabCleanup) {
+        const int cur = m_cleanupSubStack ? m_cleanupSubStack->currentIndex() : 0;
+        setChoice(tr("Maintenance"),
+                  tr("Run Void Linux + KDE Plasma system diagnostics, log analysis, safe/deep cleanup, quick updates, and manage local exclusion rules."),
+                  kSubCleanupMaintenance,
+                  tabIsCurrent && cur == kSubCleanupMaintenance);
+        setChoice(m_orphans.isEmpty()
+                      ? tr("Orphan Leftovers")
+                      : tr("Orphan Leftovers (%1)").arg(m_orphans.size()),
+                  tr("Find and safely clean leftover configs, caches, data folders, and Flatpak overrides from uninstalled applications."),
+                  kSubCleanupOrphans,
+                  tabIsCurrent && cur == kSubCleanupOrphans);
+    } else if (tabIndex == kTabSystem) {
+        const int cur = m_systemSubStack ? m_systemSubStack->currentIndex() : 0;
+        setChoice(m_runitAlertCount > 0
+                      ? tr("Services (runit) · %1").arg(m_runitAlertCount)
+                      : tr("Services (runit)"),
+                  tr("Manage Void Linux runit services in /etc/sv and /var/service, view live /proc or sv status, inspect service files and socklog logs, and detect Plasma/Void service conflicts."),
+                  kSubSystemServices,
+                  tabIsCurrent && cur == kSubSystemServices);
+        setChoice(tr("Session Log"),
+                  tr("View the chronological log of scans, resets, cleanups, package installations, AppImage actions, uninstallations, and KDE desktop refreshes."),
+                  kSubSystemLog,
+                  tabIsCurrent && cur == kSubSystemLog);
+    }
+
+    for (int i = count; i < 3; ++i) {
+        if (m_tabPopupButtons[i]) {
+            m_tabPopupButtons[i]->hide();
+        }
+    }
+
+    const QRect tabRect = m_tabs->tabBar()->tabRect(tabIndex);
+    m_tabPopupCard->setMinimumWidth(qMax(160, tabRect.width()));
+    if (QLayout *l = m_tabPopupCard->layout()) {
+        l->invalidate();
+        l->activate();
+    }
+    m_tabPopupCard->resize(m_tabPopupCard->sizeHint());
+
+    const QPoint origin = m_tabs->tabBar()->mapTo(this, QPoint(tabRect.left(), tabRect.bottom() + 2));
+    const int x = qBound(8, origin.x(), qMax(8, width() - m_tabPopupCard->width() - 8));
+    m_tabPopupCard->move(x, origin.y());
+    m_tabPopupCard->raise();
+    m_tabPopupCard->show();
+
+    m_activeTabMenuIdx = tabIndex;
+    if (!m_tabPopupVisible) {
+        m_tabPopupVisible = true;
+        if (qApp) {
+            qApp->installEventFilter(this);
+        }
+    }
+}
+
+void MainWindow::collapseAllDetailsPanels()
+{
+    if (m_detailsToggleButton && m_detailsToggleButton->isChecked()) {
+        m_detailsToggleButton->setChecked(false);
+    }
+    if (m_orphanDetailsToggleButton && m_orphanDetailsToggleButton->isChecked()) {
+        m_orphanDetailsToggleButton->setChecked(false);
+    }
+    if (m_xbpsDetailsToggleButton && m_xbpsDetailsToggleButton->isChecked()) {
+        m_xbpsDetailsToggleButton->setChecked(false);
+    }
+    if (m_appImageDetailsToggleButton && m_appImageDetailsToggleButton->isChecked()) {
+        m_appImageDetailsToggleButton->setChecked(false);
+    }
+    if (m_maintenancePanel) {
+        m_maintenancePanel->collapseDetails();
+    }
+    if (m_servicesPanel) {
+        m_servicesPanel->collapseDetails();
+    }
+}
+
+void MainWindow::navigateTo(int tabIndex, int subIndex)
+{
+    hideCategoryTabMenu();
+    if (!m_tabs || tabIndex < 0 || tabIndex >= m_tabs->count()) {
+        return;
+    }
+    const int prevTab = m_tabs->currentIndex();
+    int prevSub = -1;
+    if (prevTab == kTabApplications && m_appsSubStack) {
+        prevSub = m_appsSubStack->currentIndex();
+    } else if (prevTab == kTabCleanup && m_cleanupSubStack) {
+        prevSub = m_cleanupSubStack->currentIndex();
+    } else if (prevTab == kTabSystem && m_systemSubStack) {
+        prevSub = m_systemSubStack->currentIndex();
+    }
+
+    int targetSub = prevSub;
+    if (tabIndex == kTabApplications && subIndex >= 0 && m_appsSubStack && subIndex < m_appsSubStack->count()) {
+        targetSub = subIndex;
+        m_appsSubStack->setCurrentIndex(subIndex);
+    } else if (tabIndex == kTabCleanup && subIndex >= 0 && m_cleanupSubStack && subIndex < m_cleanupSubStack->count()) {
+        targetSub = subIndex;
+        m_cleanupSubStack->setCurrentIndex(subIndex);
+    } else if (tabIndex == kTabSystem && subIndex >= 0 && m_systemSubStack && subIndex < m_systemSubStack->count()) {
+        targetSub = subIndex;
+        m_systemSubStack->setCurrentIndex(subIndex);
+    }
+    if (tabIndex != prevTab || (subIndex >= 0 && targetSub != prevSub)) {
+        collapseAllDetailsPanels();
+    }
+    if (tabIndex != prevTab) {
+        const QSignalBlocker blocker(m_tabs);
+        m_tabs->setCurrentIndex(tabIndex);
+    }
+    updateRescanButtonContext();
+    ensureActiveWorkspaceLoaded();
+}
+
+void MainWindow::updateRescanButtonContext()
+{
+    if (!m_rescanButton || !m_tabs) {
+        return;
+    }
+    const int tab = m_tabs->currentIndex();
+    QString tip;
+    if (tab == kTabApplications) {
+        const int sub = m_appsSubStack ? m_appsSubStack->currentIndex() : kSubAppsInstalled;
+        if (sub == kSubAppsXbps) {
+            tip = tr("Reload the Void Linux XBPS package catalog along with installed apps and running processes (F5)");
+        } else if (sub == kSubAppsAppImages) {
+            tip = tr("Re-scan /nexoidappimg AppImages, desktop entries, storage sizes, and installed apps (F5)");
+        } else {
+            tip = tr("Refresh installed launcher apps, config/cache/data sizes, running processes, and orphan leftovers (F5)");
+        }
+    } else if (tab == kTabCleanup) {
+        const int sub = m_cleanupSubStack ? m_cleanupSubStack->currentIndex() : kSubCleanupMaintenance;
+        if (sub == kSubCleanupOrphans) {
+            tip = tr("Re-scan leftover configs, caches, broken launchers, and Flatpak overrides from uninstalled apps (F5)");
+        } else {
+            tip = tr("Refresh host system info (kernel, memory, disk, packages, uptime) and re-analyze installed apps (F5)");
+        }
+    } else if (tab == kTabSystem) {
+        const int sub = m_systemSubStack ? m_systemSubStack->currentIndex() : kSubSystemServices;
+        if (sub == kSubSystemServices) {
+            tip = tr("Refresh live runit services in /etc/sv and /var/service, active alerts, and installed apps (F5)");
+        } else {
+            tip = tr("Re-analyze installed apps, loaded catalogs, services, and system info across Nexoid (F5)");
+        }
+    } else {
+        tip = tr("Refresh installed launcher apps, config/cache/data sizes, running processes, and orphan leftovers (F5)");
+    }
+    m_rescanButton->setToolTip(tip);
+}
+
+void MainWindow::ensureActiveWorkspaceLoaded()
+{
+    if (!m_tabs) {
+        return;
+    }
+    const int tab = m_tabs->currentIndex();
+    if (tab == kTabApplications) {
+        if (m_appsSubStack && m_appsSubStack->currentIndex() == kSubAppsXbps
+            && !m_xbpsCatalogLoaded && !m_xbpsCatalogThread) {
+            loadXbpsCatalog(false);
+        }
+    } else if (tab == kTabCleanup) {
+        if (m_cleanupSubStack && m_cleanupSubStack->currentIndex() == kSubCleanupMaintenance
+            && m_maintenancePanel) {
+            m_maintenancePanel->ensureSystemInfoLoaded();
+        }
+    } else if (tab == kTabSystem) {
+        if (m_systemSubStack && m_systemSubStack->currentIndex() == kSubSystemServices
+            && m_servicesPanel) {
+            m_servicesPanel->ensureLoaded();
+        }
+    }
+}
+
 QWidget *MainWindow::buildOverviewPage()
 {
     auto *container = new QWidget;
     auto *outerLayout = new QHBoxLayout(container);
-    outerLayout->setContentsMargins(12, 10, 12, 12);
+    outerLayout->setContentsMargins(12, 10, 12, 10);
     outerLayout->setSpacing(0);
 
     m_splitter = new QSplitter(Qt::Horizontal, container);
@@ -611,18 +1073,14 @@ QWidget *MainWindow::buildOverviewPage()
                        " border-radius: 6px; }")
             .arg(stripBg, borderCol));
 
-    auto *cardLayout = new QVBoxLayout(m_statusCard);
+    auto *cardLayout = new QHBoxLayout(m_statusCard);
     cardLayout->setContentsMargins(12, 8, 12, 8);
-    cardLayout->setSpacing(6);
-
-    auto *headerRow = new QHBoxLayout();
-    headerRow->setContentsMargins(0, 0, 0, 0);
-    headerRow->setSpacing(10);
+    cardLayout->setSpacing(10);
 
     m_appIconLabel = new QLabel(m_statusCard);
     m_appIconLabel->setFixedSize(40, 40);
     m_appIconLabel->setAlignment(Qt::AlignCenter);
-    headerRow->addWidget(m_appIconLabel, 0, Qt::AlignVCenter);
+    cardLayout->addWidget(m_appIconLabel, 0, Qt::AlignVCenter);
 
     auto *metaCol = new QVBoxLayout();
     metaCol->setContentsMargins(0, 0, 0, 0);
@@ -645,16 +1103,15 @@ QWidget *MainWindow::buildOverviewPage()
     m_appSubtitleLabel->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(mutedCol));
     metaCol->addWidget(m_appSubtitleLabel);
 
-    headerRow->addLayout(metaCol, 1);
+    cardLayout->addLayout(metaCol, 1);
 
     m_selectedSummaryLabel = new QLabel(m_statusCard);
     QFont pillFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     pillFont.setPointSize(9);
     m_selectedSummaryLabel->setFont(pillFont);
     m_selectedSummaryLabel->setAlignment(Qt::AlignCenter);
-    headerRow->addWidget(m_selectedSummaryLabel, 0, Qt::AlignVCenter);
+    cardLayout->addWidget(m_selectedSummaryLabel, 0, Qt::AlignVCenter);
 
-    cardLayout->addLayout(headerRow);
     layout->addWidget(m_statusCard);
 
     // ---- Running banner (KMessageWidget-style translucent green banner with bold green title) ----
@@ -770,6 +1227,7 @@ QWidget *MainWindow::buildOverviewPage()
     m_pathsTree->setObjectName(QStringLiteral("pathsTree"));
     m_pathsTree->setColumnCount(4);
     m_pathsTree->setHeaderLabels({tr("Location"), tr("Category"), tr("Size"), tr("Contents")});
+    m_pathsTree->headerItem()->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
     m_pathsTree->setRootIsDecorated(false);
     m_pathsTree->setUniformRowHeights(true);
     m_pathsTree->setAlternatingRowColors(false);
@@ -786,13 +1244,8 @@ QWidget *MainWindow::buildOverviewPage()
     m_pathsTree->header()->setSortIndicator(-1, Qt::AscendingOrder);
     m_pathsTree->setSortingEnabled(true);
     m_pathsTree->setAccessibleName(tr("Detected configuration and cache paths"));
-    {
-        const QString baseBg = palette().color(QPalette::Base).name();
-        const QColor accent = palette().color(QPalette::Active, QPalette::Highlight);
-        const QString fgCol = palette().color(QPalette::WindowText).name();
-        m_pathsTree->setStyleSheet(buildIntegratedTableStyle(
-            QStringLiteral("QTreeWidget#pathsTree"), baseBg, borderCol, accent, fgCol, mutedCol, dark));
-    }
+    m_pathsTreeLocked = true; // Force initial unlocked stylesheet application
+    applyPathsTreeLockStyle(false);
 
     connect(m_pathsTree, &QTreeWidget::itemChanged, this, &MainWindow::onPathItemChanged);
     connect(m_pathsTree, &QTreeWidget::currentItemChanged, this, &MainWindow::updatePathActionButtons);
@@ -859,9 +1312,7 @@ QWidget *MainWindow::buildOverviewPage()
         return lbl;
     };
 
-    auto *pathPillsRow = new QHBoxLayout();
-    pathPillsRow->setContentsMargins(0, 0, 0, 0);
-    pathPillsRow->setSpacing(6);
+    auto *pathPillsRow = new FlowLayout(nullptr, 0, 6, 6);
     m_pathPillCategory = makePathPill();
     m_pathPillConfidence = makePathPill();
     m_pathPillType = makePathPill();
@@ -872,7 +1323,6 @@ QWidget *MainWindow::buildOverviewPage()
     pathPillsRow->addWidget(m_pathPillType);
     pathPillsRow->addWidget(m_pathPillSize);
     pathPillsRow->addWidget(m_pathPillContents);
-    pathPillsRow->addStretch(1);
     detailsLayout->addLayout(pathPillsRow);
 
     m_detailsBody->hide();
@@ -1039,7 +1489,7 @@ QWidget *MainWindow::buildOrphansPage()
             .arg(stripBg, borderCol));
 
     auto *cardLayout = new QHBoxLayout(statusCard);
-    cardLayout->setContentsMargins(10, 7, 10, 7);
+    cardLayout->setContentsMargins(12, 8, 12, 8);
     cardLayout->setSpacing(10);
 
     auto *metaCol = new QVBoxLayout();
@@ -1137,6 +1587,7 @@ QWidget *MainWindow::buildOrphansPage()
     m_orphansTree->setObjectName(QStringLiteral("orphansTree"));
     m_orphansTree->setColumnCount(4);
     m_orphansTree->setHeaderLabels({tr("Location"), tr("Type"), tr("Size"), tr("Contents & Reason")});
+    m_orphansTree->headerItem()->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
     m_orphansTree->setRootIsDecorated(false);
     m_orphansTree->setUniformRowHeights(true);
     m_orphansTree->setAlternatingRowColors(false);
@@ -1163,6 +1614,13 @@ QWidget *MainWindow::buildOrphansPage()
     connect(m_orphansTree, &QTreeWidget::itemChanged, this, &MainWindow::onOrphanItemChanged);
     connect(m_orphansTree, &QTreeWidget::currentItemChanged, this, &MainWindow::updateOrphanActionButtons);
     connect(m_orphansTree, &QTreeWidget::customContextMenuRequested, this, &MainWindow::onOrphanContextMenu);
+    connect(m_orphansTree->header(), &QHeaderView::sortIndicatorChanged, this, [this](int section, Qt::SortOrder order) {
+        if (!m_orphanSortSizeButton) {
+            return;
+        }
+        const QSignalBlocker b(m_orphanSortSizeButton);
+        m_orphanSortSizeButton->setChecked(section == 2 && order == Qt::DescendingOrder);
+    });
     m_orphansStack->addWidget(m_orphansTree);
 
     layout->addWidget(m_orphansStack, 1);
@@ -1224,9 +1682,7 @@ QWidget *MainWindow::buildOrphansPage()
         return lbl;
     };
 
-    auto *orphanPillsRow = new QHBoxLayout();
-    orphanPillsRow->setContentsMargins(0, 0, 0, 0);
-    orphanPillsRow->setSpacing(6);
+    auto *orphanPillsRow = new FlowLayout(nullptr, 0, 6, 6);
     m_orphanPillType = makeOrphanPill();
     m_orphanPillApp = makeOrphanPill();
     m_orphanPillKind = makeOrphanPill();
@@ -1237,7 +1693,6 @@ QWidget *MainWindow::buildOrphansPage()
     orphanPillsRow->addWidget(m_orphanPillKind);
     orphanPillsRow->addWidget(m_orphanPillSize);
     orphanPillsRow->addWidget(m_orphanPillContents);
-    orphanPillsRow->addStretch(1);
     orphanDetailsLayout->addLayout(orphanPillsRow);
 
     m_orphanDetailsBody->hide();
@@ -1260,6 +1715,28 @@ QWidget *MainWindow::buildOrphansPage()
     auto *actionRow = new QHBoxLayout();
     actionRow->setContentsMargins(0, 0, 0, 0);
     actionRow->setSpacing(6);
+
+    m_orphanSortSizeButton = new QPushButton(QIcon::fromTheme(QStringLiteral("view-sort-descending"),
+                                                              QIcon::fromTheme(QStringLiteral("view-sort"))),
+                                             tr("Largest First"),
+                                             page);
+    m_orphanSortSizeButton->setCheckable(true);
+    m_orphanSortSizeButton->setChecked(false);
+    m_orphanSortSizeButton->setMinimumHeight(30);
+    m_orphanSortSizeButton->setToolTip(tr("Sort orphan leftovers by real disk size (largest first)"));
+    connect(m_orphanSortSizeButton, &QPushButton::toggled, this, [this](bool largestFirst) {
+        if (!m_orphansTree) {
+            return;
+        }
+        if (largestFirst) {
+            m_orphansTree->sortItems(2, Qt::DescendingOrder);
+            m_orphansTree->header()->setSortIndicator(2, Qt::DescendingOrder);
+        } else {
+            m_orphansTree->header()->setSortIndicator(-1, Qt::AscendingOrder);
+            populateOrphansTab();
+        }
+    });
+    actionRow->addWidget(m_orphanSortSizeButton);
 
     m_selectSafeOrphansButton = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-select-all")),
                                                 tr("Select Safe Orphans"),
@@ -1351,7 +1828,7 @@ QWidget *MainWindow::buildXbpsInstallerPage()
             .arg(stripBg, borderCol));
 
     auto *cardLayout = new QHBoxLayout(statusCard);
-    cardLayout->setContentsMargins(10, 7, 10, 7);
+    cardLayout->setContentsMargins(12, 8, 12, 8);
     cardLayout->setSpacing(10);
 
     auto *metaCol = new QVBoxLayout();
@@ -1423,8 +1900,9 @@ QWidget *MainWindow::buildXbpsInstallerPage()
     filterRow->addWidget(m_xbpsSearchEdit, 1);
 
     m_xbpsRepoFilter = new QComboBox(page);
+    m_xbpsRepoFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_xbpsRepoFilter->addItem(tr("All Repositories"), QStringLiteral("all"));
-    m_xbpsRepoFilter->setMinimumWidth(185);
+    m_xbpsRepoFilter->setMinimumWidth(165);
     m_xbpsRepoFilter->setToolTip(tr("Filter packages by host XBPS repository"));
     connect(m_xbpsRepoFilter, &QComboBox::currentIndexChanged, this, &MainWindow::onXbpsFilterChanged);
     filterRow->addWidget(m_xbpsRepoFilter, 0);
@@ -1569,8 +2047,11 @@ QWidget *MainWindow::buildXbpsInstallerPage()
     m_xbpsDetailsDescLabel->setWordWrap(true);
     m_xbpsDetailsDescLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_xbpsDetailsDescLabel->setFont(subFont);
-    m_xbpsDetailsDescLabel->setStyleSheet(
-        QStringLiteral("color: %1; font-weight: normal; background: transparent;").arg(m_normalColor.name()));
+    {
+        QPalette dp = m_xbpsDetailsDescLabel->palette();
+        dp.setColor(QPalette::WindowText, m_normalColor);
+        m_xbpsDetailsDescLabel->setPalette(dp);
+    }
     detailsLayout->addWidget(m_xbpsDetailsDescLabel);
 
     auto makeMetaPill = [&]() -> QLabel * {
@@ -1582,9 +2063,7 @@ QWidget *MainWindow::buildXbpsInstallerPage()
         return lbl;
     };
 
-    auto *pillsRow = new QHBoxLayout();
-    pillsRow->setContentsMargins(0, 0, 0, 0);
-    pillsRow->setSpacing(6);
+    auto *pillsRow = new FlowLayout(nullptr, 0, 6, 6);
     m_xbpsPillOrigin = makeMetaPill();
     m_xbpsPillRequiredBy = makeMetaPill();
     m_xbpsPillDownload = makeMetaPill();
@@ -1601,7 +2080,6 @@ QWidget *MainWindow::buildXbpsInstallerPage()
     pillsRow->addWidget(m_xbpsPillArch);
     pillsRow->addWidget(m_xbpsPillRepo);
     pillsRow->addWidget(m_xbpsPillDeps);
-    pillsRow->addStretch(1);
     detailsLayout->addLayout(pillsRow);
 
     m_xbpsDetailsBody->hide();
@@ -1707,6 +2185,7 @@ QWidget *MainWindow::buildXbpsInstallerPage()
     m_xbpsClearButton = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-select-none")),
                                         tr("Clear Selection"),
                                         page);
+    m_xbpsClearButton->setMinimumHeight(30);
     m_xbpsClearButton->setToolTip(tr("Uncheck all selected XBPS packages"));
     m_xbpsClearButton->setEnabled(false);
     connect(m_xbpsClearButton, &QPushButton::clicked, this, &MainWindow::onXbpsClearSelection);
@@ -1715,6 +2194,7 @@ QWidget *MainWindow::buildXbpsInstallerPage()
     m_xbpsCopyCmdButton = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-copy")),
                                           tr("Copy Command"),
                                           page);
+    m_xbpsCopyCmdButton->setMinimumHeight(30);
     m_xbpsCopyCmdButton->setToolTip(tr("Copy the xbps-install command to the clipboard"));
     m_xbpsCopyCmdButton->setEnabled(false);
     connect(m_xbpsCopyCmdButton, &QPushButton::clicked, this, &MainWindow::onXbpsCopyCommand);
@@ -1724,6 +2204,7 @@ QWidget *MainWindow::buildXbpsInstallerPage()
         ? tr("Open Homepage Domain")
         : tr("Open Homepage Domain in %1").arg(m_browserName);
     m_xbpsHomepageButton = new QPushButton(m_browserIcon, openBrowserLabel, page);
+    m_xbpsHomepageButton->setMinimumHeight(30);
     m_xbpsHomepageButton->setToolTip(
         m_browserName.isEmpty()
             ? tr("Open the selected package's homepage in your web browser")
@@ -1737,7 +2218,7 @@ QWidget *MainWindow::buildXbpsInstallerPage()
     m_xbpsSyncButton = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")),
                                        tr("Sync Repos (sudo)"),
                                        page);
-    m_xbpsSyncButton->setMinimumHeight(32);
+    m_xbpsSyncButton->setMinimumHeight(30);
     m_xbpsSyncButton->setToolTip(
         tr("Synchronize remote XBPS repository metadata from the host mirrors (sudo xbps-install -S)"));
     connect(m_xbpsSyncButton, &QPushButton::clicked, this, &MainWindow::onXbpsSyncClicked);
@@ -1746,7 +2227,7 @@ QWidget *MainWindow::buildXbpsInstallerPage()
     m_xbpsInstallButton = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")),
                                           tr("Install Selected"),
                                           page);
-    m_xbpsInstallButton->setMinimumHeight(32);
+    m_xbpsInstallButton->setMinimumHeight(30);
     m_xbpsInstallButton->setEnabled(false);
     connect(m_xbpsInstallButton, &QPushButton::clicked, this, &MainWindow::onXbpsInstallClicked);
     actionRow->addWidget(m_xbpsInstallButton);
@@ -1767,7 +2248,7 @@ QWidget *MainWindow::buildXbpsInstallerPage()
                                          tr("Remove Selected"),
                                          page);
     m_xbpsRemoveButton->setObjectName(QStringLiteral("xbpsRemoveButton"));
-    m_xbpsRemoveButton->setMinimumHeight(32);
+    m_xbpsRemoveButton->setMinimumHeight(30);
     m_xbpsRemoveButton->setEnabled(false);
     const QColor redCol = m_critColor;
     const QString redText = dark ? QStringLiteral("#ff7b86") : QStringLiteral("#b51f2d");
@@ -1873,6 +2354,13 @@ QWidget *MainWindow::buildServicesPage()
                 }
             });
 
+    connect(m_servicesPanel,
+            &RunitServicesPanel::alertsCountChanged,
+            this,
+            [this](int alerts) {
+                m_runitAlertCount = alerts;
+            });
+
     return m_servicesPanel;
 }
 
@@ -1931,7 +2419,7 @@ QWidget *MainWindow::buildLogPage()
 {
     auto *page = new QWidget;
     auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(16, 14, 16, 14);
+    layout->setContentsMargins(12, 10, 12, 10);
     layout->setSpacing(10);
 
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
@@ -1948,7 +2436,7 @@ QWidget *MainWindow::buildLogPage()
                        " border-radius: 6px; }")
             .arg(palette().color(QPalette::Base).name(), borderCol));
     auto *cardLayout = new QHBoxLayout(statusCard);
-    cardLayout->setContentsMargins(14, 10, 14, 10);
+    cardLayout->setContentsMargins(12, 8, 12, 8);
     cardLayout->setSpacing(12);
 
     auto *metaCol = new QVBoxLayout();
@@ -1994,16 +2482,7 @@ QWidget *MainWindow::buildLogPage()
         lbl->setFont(pillFont);
         lbl->setAlignment(Qt::AlignCenter);
         lbl->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        lbl->setStyleSheet(
-            QStringLiteral("background-color: rgba(%1, %2, %3, 38);"
-                           " color: %4;"
-                           " border: 1px solid rgba(%1, %2, %3, 145);"
-                           " padding: 3px 8px;"
-                           " border-radius: 5px;")
-                .arg(col.red())
-                .arg(col.green())
-                .arg(col.blue())
-                .arg(col.name()));
+        styleSummaryPill(lbl, col);
         return lbl;
     };
 
@@ -2031,21 +2510,31 @@ QWidget *MainWindow::buildLogPage()
     m_logSearchEdit->setPlaceholderText(tr("Filter log entries by message, package, category, or path…"));
     m_logSearchEdit->setClearButtonEnabled(true);
     addBreezeSearchIcon(m_logSearchEdit);
-    connect(m_logSearchEdit, &QLineEdit::textChanged, this, &MainWindow::onLogFilterChanged);
+    m_logSearchTimer = new QTimer(this);
+    m_logSearchTimer->setSingleShot(true);
+    m_logSearchTimer->setInterval(100);
+    connect(m_logSearchTimer, &QTimer::timeout, this, &MainWindow::onLogFilterChanged);
+    connect(m_logSearchEdit, &QLineEdit::textChanged, this, [this]() {
+        if (m_logSearchTimer) {
+            m_logSearchTimer->start();
+        }
+    });
     filterRow->addWidget(m_logSearchEdit, 1);
 
     m_logLevelFilter = new QComboBox(page);
+    m_logLevelFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_logLevelFilter->addItem(tr("All Levels"), QStringLiteral("all"));
     m_logLevelFilter->addItem(tr("Success"), QStringLiteral("success"));
     m_logLevelFilter->addItem(tr("Info"), QStringLiteral("info"));
     m_logLevelFilter->addItem(tr("Warnings"), QStringLiteral("warning"));
     m_logLevelFilter->addItem(tr("Errors"), QStringLiteral("error"));
-    m_logLevelFilter->setMinimumWidth(130);
+    m_logLevelFilter->setMinimumWidth(115);
     m_logLevelFilter->setToolTip(tr("Filter log entries by severity level"));
     connect(m_logLevelFilter, &QComboBox::currentIndexChanged, this, &MainWindow::onLogFilterChanged);
     filterRow->addWidget(m_logLevelFilter, 0);
 
     m_logCategoryFilter = new QComboBox(page);
+    m_logCategoryFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_logCategoryFilter->addItem(tr("All Categories"), QStringLiteral("all"));
     m_logCategoryFilter->addItem(tr("System"), QStringLiteral("SYSTEM"));
     m_logCategoryFilter->addItem(tr("Apps"), QStringLiteral("APPS"));
@@ -2055,7 +2544,7 @@ QWidget *MainWindow::buildLogPage()
     m_logCategoryFilter->addItem(tr("Services"), QStringLiteral("SERVICES"));
     m_logCategoryFilter->addItem(tr("KDE Plasma"), QStringLiteral("KDE"));
     m_logCategoryFilter->addItem(tr("Updater"), QStringLiteral("UPDATE"));
-    m_logCategoryFilter->setMinimumWidth(145);
+    m_logCategoryFilter->setMinimumWidth(135);
     m_logCategoryFilter->setToolTip(tr("Filter log entries by Nexoid subsystem"));
     connect(m_logCategoryFilter, &QComboBox::currentIndexChanged, this, &MainWindow::onLogFilterChanged);
     filterRow->addWidget(m_logCategoryFilter, 0);
@@ -2072,7 +2561,7 @@ QWidget *MainWindow::buildLogPage()
 
     layout->addLayout(filterRow);
 
-    // ---- Color-coded structured activity log view (balanced border padding & slim 6 px scrollbar) ----
+    // ---- Color-coded structured activity log view (balanced border padding & slim 5 px scrollbar) ----
     m_logView = new QPlainTextEdit(page);
     m_logView->setObjectName(QStringLiteral("nexoidLogView"));
     m_logView->setReadOnly(true);
@@ -2103,7 +2592,7 @@ QWidget *MainWindow::buildLogPage()
                 .arg(accent.green())
                 .arg(accent.blue())
                 .arg(fgCol)
-            + buildBreezeScrollbarCss(QStringLiteral("QPlainTextEdit#nexoidLogView"), accent, true, 32, 4));
+            + buildBreezeScrollbarCss(QStringLiteral("QPlainTextEdit#nexoidLogView"), accent, true, 26, 3));
     }
     m_logView->setMaximumBlockCount(5000);
     layout->addWidget(m_logView, 1);
@@ -2113,21 +2602,24 @@ QWidget *MainWindow::buildLogPage()
     footerRow->setContentsMargins(0, 0, 0, 0);
     footerRow->setSpacing(8);
 
-    m_logShownLabel = new QLabel(page);
+    m_logShownLabel = new ElidedLabel(page);
     applyMutedPalette(m_logShownLabel);
     footerRow->addWidget(m_logShownLabel, 1, Qt::AlignVCenter);
 
     m_logExportButton = new QPushButton(QIcon::fromTheme(QStringLiteral("document-save")), tr("Export Log…"), page);
+    m_logExportButton->setMinimumHeight(30);
     m_logExportButton->setToolTip(tr("Save the current session log to a file"));
     connect(m_logExportButton, &QPushButton::clicked, this, &MainWindow::onExportLog);
     footerRow->addWidget(m_logExportButton);
 
     m_logCopyButton = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-copy")), tr("Copy"), page);
+    m_logCopyButton->setMinimumHeight(30);
     m_logCopyButton->setToolTip(tr("Copy visible log entries to the clipboard (Ctrl+Shift+C)"));
     connect(m_logCopyButton, &QPushButton::clicked, this, &MainWindow::onCopyLog);
     footerRow->addWidget(m_logCopyButton);
 
     m_logClearButton = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-clear")), tr("Clear"), page);
+    m_logClearButton->setMinimumHeight(30);
     m_logClearButton->setToolTip(tr("Clear the session log"));
     connect(m_logClearButton, &QPushButton::clicked, this, &MainWindow::onClearLog);
     footerRow->addWidget(m_logClearButton);
@@ -2153,22 +2645,33 @@ void MainWindow::buildShortcuts()
     m_findAction = new QAction(tr("Focus Filter"), this);
     m_findAction->setShortcut(QKeySequence::Find);
     connect(m_findAction, &QAction::triggered, this, [this] {
-        if (m_tabs && m_tabs->currentIndex() == kTabXbps && m_xbpsSearchEdit) {
-            m_xbpsSearchEdit->setFocus();
-            m_xbpsSearchEdit->selectAll();
-        } else if (m_tabs && m_tabs->currentIndex() == kTabAppImages && m_appImageSearchEdit) {
-            m_appImageSearchEdit->setFocus();
-            m_appImageSearchEdit->selectAll();
-        } else if (m_tabs && m_tabs->currentIndex() == kTabServices && m_servicesPanel) {
-            m_servicesPanel->focusSearch();
-        } else if (m_tabs && m_tabs->currentIndex() == kTabMaintenance && m_maintenancePanel) {
-            m_maintenancePanel->focusSearch();
-        } else if (m_tabs && m_tabs->currentIndex() == kTabLog && m_logSearchEdit) {
-            m_logSearchEdit->setFocus();
-            m_logSearchEdit->selectAll();
-        } else {
-            m_searchEdit->setFocus();
-            m_searchEdit->selectAll();
+        if (!m_tabs) {
+            return;
+        }
+        const int tab = m_tabs->currentIndex();
+        if (tab == kTabApplications && m_appsSubStack) {
+            const int sub = m_appsSubStack->currentIndex();
+            if (sub == kSubAppsXbps && m_xbpsSearchEdit) {
+                m_xbpsSearchEdit->setFocus();
+                m_xbpsSearchEdit->selectAll();
+            } else if (sub == kSubAppsAppImages && m_appImageSearchEdit) {
+                m_appImageSearchEdit->setFocus();
+                m_appImageSearchEdit->selectAll();
+            } else if (m_searchEdit) {
+                m_searchEdit->setFocus();
+                m_searchEdit->selectAll();
+            }
+        } else if (tab == kTabCleanup && m_cleanupSubStack) {
+            if (m_cleanupSubStack->currentIndex() == kSubCleanupMaintenance && m_maintenancePanel) {
+                m_maintenancePanel->focusSearch();
+            }
+        } else if (tab == kTabSystem && m_systemSubStack) {
+            if (m_systemSubStack->currentIndex() == kSubSystemServices && m_servicesPanel) {
+                m_servicesPanel->focusSearch();
+            } else if (m_logSearchEdit) {
+                m_logSearchEdit->setFocus();
+                m_logSearchEdit->selectAll();
+            }
         }
     });
     addAction(m_findAction);
@@ -2187,18 +2690,28 @@ void MainWindow::buildShortcuts()
         auto *a = new QAction(name, this);
         a->setShortcut(QKeySequence(seq));
         connect(a, &QAction::triggered, this, [this, idx] {
-            m_tabs->setCurrentIndex(idx);
+            navigateTo(idx);
         });
         addAction(a);
         return a;
     };
-    m_tabOverviewAction = addTabShortcut(tr("Visible Apps"), QStringLiteral("Alt+1"), kTabOverview);
-    m_tabXbpsAction = addTabShortcut(tr("XBPS Manager"), QStringLiteral("Alt+2"), kTabXbps);
-    m_tabAppImagesAction = addTabShortcut(tr("AppImage Manager"), QStringLiteral("Alt+3"), kTabAppImages);
-    m_tabOrphansAction = addTabShortcut(tr("Orphan Leftovers"), QStringLiteral("Alt+4"), kTabOrphans);
-    m_tabMaintenanceAction = addTabShortcut(tr("Maintenance"), QStringLiteral("Alt+5"), kTabMaintenance);
-    m_tabServicesAction = addTabShortcut(tr("Services"), QStringLiteral("Alt+6"), kTabServices);
-    m_tabLogAction = addTabShortcut(tr("Log"), QStringLiteral("Alt+7"), kTabLog);
+    m_tabAppsAction = addTabShortcut(tr("Applications"), QStringLiteral("Alt+1"), kTabApplications);
+    m_tabCleanupAction = addTabShortcut(tr("Cleanup"), QStringLiteral("Alt+2"), kTabCleanup);
+    m_tabSystemAction = addTabShortcut(tr("System"), QStringLiteral("Alt+3"), kTabSystem);
+
+    auto addSubShortcut = [this](const QString &seq, int subIdx) {
+        auto *a = new QAction(this);
+        a->setShortcut(QKeySequence(seq));
+        connect(a, &QAction::triggered, this, [this, subIdx]() {
+            if (m_tabs) {
+                navigateTo(m_tabs->currentIndex(), subIdx);
+            }
+        });
+        addAction(a);
+    };
+    addSubShortcut(QStringLiteral("Ctrl+1"), 0);
+    addSubShortcut(QStringLiteral("Ctrl+2"), 1);
+    addSubShortcut(QStringLiteral("Ctrl+3"), 2);
 }
 
 void MainWindow::applyTabTheme()
@@ -2282,7 +2795,7 @@ void MainWindow::applyTabTheme()
             .arg(winText.green())
             .arg(winText.blue())
             .arg(baseBg, cardBg)
-        + buildBreezeScrollbarCss(QString(), accent, true, 32, 3);
+        + buildBreezeScrollbarCss(QString(), accent, true, 26, 3);
 
     m_tabs->setStyleSheet(css);
 }
@@ -2292,13 +2805,35 @@ void MainWindow::loadSettings()
     KSharedConfigPtr config = KSharedConfig::openConfig(QStringLiteral("nexoidrc"));
     const KConfigGroup group = config->group(QStringLiteral("MainWindow"));
 
-    const QByteArray geometry = group.readEntry("Geometry", QByteArray());
-    if (!geometry.isEmpty()) {
-        restoreGeometry(geometry);
-    } else if (QScreen *screen = QGuiApplication::primaryScreen()) {
-        const QRect available = screen->availableGeometry();
-        resize(minimumWidth(), minimumHeight());
-        move(available.center() - rect().center());
+    const bool isWayland = (QGuiApplication::platformName() == QLatin1String("wayland"));
+    const int savedW = group.readEntry("WindowWidth", 0);
+    const int savedH = group.readEntry("WindowHeight", 0);
+    const bool savedMax = group.readEntry("WindowMaximized", false);
+
+    if (savedW > 0 && savedH > 0) {
+        int w = qMax(minimumWidth(), savedW);
+        int h = qMax(minimumHeight(), savedH);
+        if (QScreen *scr = QGuiApplication::primaryScreen()) {
+            const QRect avail = scr->availableGeometry();
+            w = qMin(w, qMax(minimumWidth(), avail.width()));
+            h = qMin(h, qMax(minimumHeight(), avail.height()));
+        }
+        m_normalWindowSize = QSize(w, h);
+        resize(m_normalWindowSize);
+        m_startMaximized = savedMax;
+    } else {
+        const QByteArray geometry = group.readEntry("Geometry", QByteArray());
+        if (!isWayland && !geometry.isEmpty()) {
+            restoreGeometry(geometry);
+            if (!isMaximized() && size().isValid()) {
+                m_normalWindowSize = size();
+            }
+        } else if (!isWayland) {
+            if (QScreen *scr = QGuiApplication::primaryScreen()) {
+                const QRect available = scr->availableGeometry();
+                move(available.center() - rect().center());
+            }
+        }
     }
 
     const QByteArray splitterState = group.readEntry("Splitter", QByteArray());
@@ -2308,7 +2843,10 @@ void MainWindow::loadSettings()
 
     m_autoRefreshEnabled = group.readEntry("AutoRefresh", false);
     m_autoRefreshIntervalSec = qBound(5, group.readEntry("AutoRefreshIntervalSec", 60), 3600);
+    m_openTabMenuOnHover = group.readEntry("OpenTabMenuOnHover", false);
+    m_blockCloseWhileBusy = group.readEntry("BlockCloseWhileBusy", true);
     m_showTerminalApps = group.readEntry("ShowTerminalApps", false);
+    m_hideHostedApps = group.readEntry("HideHostedApps", false);
     m_hideDevLibPackages = group.readEntry("HideDevLibPackages", true);
     const KConfigGroup legacySvcGroup = config->group(QStringLiteral("Services"));
     m_hideRunitTemplates = group.readEntry("HideRunitTemplates", legacySvcGroup.readEntry("HideTemplates", true));
@@ -2573,11 +3111,16 @@ void MainWindow::syncOriginFilterOptions()
         return;
     }
     const QSignalBlocker blocker(m_originFilter);
-    auto syncEntry = [&](const QString &key, const QString &label, bool enabled) {
+    auto syncEntry = [&](const QString &key, const QString &label, bool enabled, const QString &beforeKey = QString()) {
         const int idx = m_originFilter->findData(key);
         if (enabled) {
             if (idx < 0) {
-                m_originFilter->addItem(label, key);
+                const int beforeIdx = beforeKey.isEmpty() ? -1 : m_originFilter->findData(beforeKey);
+                if (beforeIdx >= 0) {
+                    m_originFilter->insertItem(beforeIdx, label, key);
+                } else {
+                    m_originFilter->addItem(label, key);
+                }
             }
         } else if (idx >= 0) {
             if (m_originFilter->currentIndex() == idx) {
@@ -2586,8 +3129,10 @@ void MainWindow::syncOriginFilterOptions()
             m_originFilter->removeItem(idx);
         }
     };
+    syncEntry(QStringLiteral("hosted"), tr("Hosted"), !m_hideHostedApps, QStringLiteral("local"));
     syncEntry(QStringLiteral("terminal"), tr("Terminal"), m_showTerminalApps);
     syncEntry(QStringLiteral("system_danger"), tr("System (Danger)"), m_includeDangerousSystem);
+    m_originFilter->updateGeometry();
 }
 
 void MainWindow::savePreferences()
@@ -2597,6 +3142,7 @@ void MainWindow::savePreferences()
     KConfigGroup group = config->group(QStringLiteral("MainWindow"));
 
     group.writeEntry("ShowTerminalApps", m_showTerminalApps);
+    group.writeEntry("HideHostedApps", m_hideHostedApps);
     group.writeEntry("HideDevLibPackages", m_hideDevLibPackages);
     group.writeEntry("HideRunitTemplates", m_hideRunitTemplates);
     group.writeEntry("XbpsSecurityAudit", m_xbpsSecurityAuditEnabled);
@@ -2608,6 +3154,8 @@ void MainWindow::savePreferences()
     group.writeEntry("Language", m_language);
     group.writeEntry("AutoRefresh", m_autoRefreshEnabled);
     group.writeEntry("AutoRefreshIntervalSec", m_autoRefreshIntervalSec);
+    group.writeEntry("OpenTabMenuOnHover", m_openTabMenuOnHover);
+    group.writeEntry("BlockCloseWhileBusy", m_blockCloseWhileBusy);
     group.writeEntry("AlwaysPermanentDelete", m_alwaysPermanentDelete);
     group.writeEntry("SkipConfirmDialogs", m_skipConfirmDialogs);
     group.writeEntry("IncludeDangerousSystem", m_includeDangerousSystem);
@@ -2621,7 +3169,10 @@ bool MainWindow::hasNonDefaultPreferences() const
     const bool backupChecked = m_optCreateBackup && m_optCreateBackup->isChecked();
     return m_autoRefreshEnabled
         || m_autoRefreshIntervalSec != 60
+        || m_openTabMenuOnHover
+        || !m_blockCloseWhileBusy
         || m_showTerminalApps
+        || m_hideHostedApps
         || !m_hideDevLibPackages
         || !m_hideRunitTemplates
         || !m_xbpsSecurityAuditEnabled
@@ -2639,12 +3190,16 @@ bool MainWindow::hasNonDefaultPreferences() const
 void MainWindow::resetPreferencesToDefaults()
 {
     const bool needRescan = m_includeDangerousSystem;
-    const bool needRebuildApps = m_showTerminalApps;
+    const bool needRebuildApps = m_showTerminalApps || m_hideHostedApps;
     const bool devLibChanged = !m_hideDevLibPackages;
 
     m_autoRefreshEnabled = false;
     m_autoRefreshIntervalSec = 60;
+    m_openTabMenuOnHover = false;
+    hideCategoryTabMenu();
+    m_blockCloseWhileBusy = true;
     m_showTerminalApps = false;
+    m_hideHostedApps = false;
     m_hideDevLibPackages = true;
     m_hideRunitTemplates = true;
     m_xbpsSecurityAuditEnabled = true;
@@ -2709,7 +3264,21 @@ void MainWindow::saveSettings()
     KSharedConfigPtr config = KSharedConfig::openConfig(QStringLiteral("nexoidrc"));
     KConfigGroup group = config->group(QStringLiteral("MainWindow"));
 
-    group.writeEntry("Geometry", saveGeometry());
+    const bool maximized = isMaximized();
+    QSize normalSz = m_normalWindowSize;
+    if (!maximized && !isFullScreen() && !isMinimized() && size().isValid()) {
+        normalSz = size();
+    }
+    if (normalSz.isValid() && normalSz.width() >= minimumWidth() && normalSz.height() >= minimumHeight()) {
+        group.writeEntry("WindowWidth", normalSz.width());
+        group.writeEntry("WindowHeight", normalSz.height());
+    }
+    group.writeEntry("WindowMaximized", maximized);
+    if (QGuiApplication::platformName() == QLatin1String("wayland")) {
+        group.deleteEntry("Geometry");
+    } else {
+        group.writeEntry("Geometry", saveGeometry());
+    }
     group.writeEntry("Splitter", m_splitter->saveState());
     if (m_maintenancePanel) {
         KConfigGroup maintGroup = config->group(QStringLiteral("Maintenance"));
@@ -2770,8 +3339,7 @@ void MainWindow::retranslateUi()
     }
     if (m_rescanButton) {
         m_rescanButton->setText(tr("Analyze && Refresh"));
-        m_rescanButton->setToolTip(
-            tr("Live-analyze all installed KDE launcher apps, inspect config/cache/data contents, sizes, and running processes (F5)"));
+        updateRescanButtonContext();
     }
     if (m_settingsButton) {
         m_settingsButton->setText(tr("Settings"));
@@ -2783,33 +3351,15 @@ void MainWindow::retranslateUi()
     }
 
     if (m_tabs) {
-        m_tabs->setTabText(kTabOverview, tr("Visible Apps"));
-        m_tabs->setTabText(kTabXbps, tr("XBPS Manager"));
-        m_tabs->setTabText(kTabAppImages,
-                           m_installedAppImages.isEmpty()
-                               ? tr("AppImage Manager")
-                               : tr("AppImage Manager (%1)").arg(m_installedAppImages.size()));
-        m_tabs->setTabText(kTabOrphans,
-                           m_orphans.isEmpty()
-                               ? tr("Orphan Leftovers")
-                               : tr("Orphan Leftovers (%1)").arg(m_orphans.size()));
-        m_tabs->setTabText(kTabServices, tr("Services"));
-        m_tabs->setTabText(kTabMaintenance, tr("Maintenance"));
-        m_tabs->setTabText(kTabLog, tr("Log"));
+        m_tabs->setTabText(kTabApplications, tr("Applications"));
+        m_tabs->setTabText(kTabCleanup, tr("Cleanup"));
+        m_tabs->setTabText(kTabSystem, tr("System"));
         m_tabs->setTabToolTip(
-            kTabOverview, tr("Inspect installed launcher applications, manage their configs, caches, and data, reset settings, or cleanly uninstall them."));
+            kTabApplications, tr("Manage installed launcher apps, browse and install Void Linux XBPS packages, and manage isolated AppImages."));
         m_tabs->setTabToolTip(
-            kTabXbps, tr("Browse configured Void Linux XBPS repositories, install packages with automatic dependency detection, sync repos, or remove installed packages cleanly."));
+            kTabCleanup, tr("Run Void Linux + KDE Plasma maintenance diagnostics, cleanups, quick updates, and clean orphan leftovers."));
         m_tabs->setTabToolTip(
-            kTabAppImages, tr("Install AppImages into /nexoidappimg/<app>/ with desktop entries and isolated config/data folders, launch them, or replace them with newer versions."));
-        m_tabs->setTabToolTip(
-            kTabOrphans, tr("Find and safely clean leftover configs, caches, data folders, and Flatpak overrides from uninstalled applications."));
-        m_tabs->setTabToolTip(
-            kTabServices, tr("Manage Void Linux runit services in /etc/sv and /var/service, view live /proc or sv status, inspect service files and socklog logs, and detect Plasma/Void service conflicts."));
-        m_tabs->setTabToolTip(
-            kTabMaintenance, tr("Run Void Linux + KDE Plasma system diagnostics, log analysis, safe/deep cleanup, quick updates, and manage local exclusion rules."));
-        m_tabs->setTabToolTip(
-            kTabLog, tr("View the chronological log of scans, resets, cleanups, package installations, AppImage actions, uninstallations, and KDE desktop refreshes."));
+            kTabSystem, tr("Manage Void Linux runit services in /etc/sv and /var/service and inspect the chronological Nexoid session log."));
     }
 
     if (m_searchEdit) {
@@ -2827,6 +3377,8 @@ void MainWindow::retranslateUi()
                 m_originFilter->setItemText(i, tr("XBPS"));
             } else if (key == QLatin1String("appimage")) {
                 m_originFilter->setItemText(i, tr("AppImage"));
+            } else if (key == QLatin1String("hosted")) {
+                m_originFilter->setItemText(i, tr("Hosted"));
             } else if (key == QLatin1String("local")) {
                 m_originFilter->setItemText(i, tr("Local"));
             } else if (key == QLatin1String("terminal")) {
@@ -2836,6 +3388,12 @@ void MainWindow::retranslateUi()
             }
         }
         m_originFilter->setToolTip(tr("Filter applications by installation source"));
+        m_originFilter->updateGeometry();
+    }
+    updateAppSortButtonUi();
+    if (m_orphanSortSizeButton) {
+        m_orphanSortSizeButton->setText(tr("Largest First"));
+        m_orphanSortSizeButton->setToolTip(tr("Sort orphan leftovers by real disk size (largest first)"));
     }
     if (m_appList) {
         m_appList->setAccessibleName(tr("Installed KDE launcher applications"));
@@ -2862,6 +3420,7 @@ void MainWindow::retranslateUi()
     }
     if (m_pathsTree) {
         m_pathsTree->setHeaderLabels({tr("Location"), tr("Category"), tr("Size"), tr("Contents")});
+        m_pathsTree->headerItem()->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
         m_pathsTree->setAccessibleName(tr("Detected configuration and cache paths"));
     }
 
@@ -2916,6 +3475,7 @@ void MainWindow::retranslateUi()
     }
     if (m_orphansTree) {
         m_orphansTree->setHeaderLabels({tr("Location"), tr("Type"), tr("Size"), tr("Contents & Reason")});
+        m_orphansTree->headerItem()->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
         m_orphansTree->setAccessibleName(tr("Orphan application leftovers"));
     }
     if (m_orphanDetailsToggleTextLabel) {
@@ -3020,6 +3580,7 @@ void MainWindow::retranslateUi()
     }
     if (m_appImagesTree) {
         m_appImagesTree->setHeaderLabels({tr("Application"), tr("Version"), tr("Size"), tr("Storage"), tr("Folder")});
+        m_appImagesTree->headerItem()->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
         m_appImagesTree->setAccessibleName(tr("Nexoid-installed AppImages"));
     }
     if (m_appImageDetailsToggleTextLabel) {
@@ -3035,7 +3596,7 @@ void MainWindow::retranslateUi()
     }
     if (m_appImageInspectButton) {
         m_appImageInspectButton->setText(tr("Inspect Configs"));
-        m_appImageInspectButton->setToolTip(tr("Open this AppImage in Visible Apps to inspect or reset its configs, cache, and data"));
+        m_appImageInspectButton->setToolTip(tr("Open this AppImage in Installed Apps to inspect or reset its configs, cache, and data"));
     }
     if (m_appImageCopyPathButton) {
         m_appImageCopyPathButton->setText(tr("Copy Path"));
@@ -3065,6 +3626,7 @@ void MainWindow::retranslateUi()
         m_logLevelFilter->setItemText(3, tr("Warnings"));
         m_logLevelFilter->setItemText(4, tr("Errors"));
         m_logLevelFilter->setToolTip(tr("Filter log entries by severity level"));
+        m_logLevelFilter->updateGeometry();
     }
     if (m_logCategoryFilter) {
         const QSignalBlocker blocker(m_logCategoryFilter);
@@ -3078,6 +3640,7 @@ void MainWindow::retranslateUi()
         m_logCategoryFilter->setItemText(7, tr("KDE Plasma"));
         m_logCategoryFilter->setItemText(8, tr("Updater"));
         m_logCategoryFilter->setToolTip(tr("Filter log entries by Nexoid subsystem"));
+        m_logCategoryFilter->updateGeometry();
     }
     if (m_servicesPanel) {
         m_servicesPanel->retranslateUi();
@@ -3132,26 +3695,14 @@ void MainWindow::retranslateUi()
                     .arg(m_pendingUpdateInfo.latestTag, m_pendingUpdateInfo.currentVersion));
         }
     }
-    if (m_tabOverviewAction) {
-        m_tabOverviewAction->setText(tr("Visible Apps"));
+    if (m_tabAppsAction) {
+        m_tabAppsAction->setText(tr("Applications"));
     }
-    if (m_tabOrphansAction) {
-        m_tabOrphansAction->setText(tr("Orphan Leftovers"));
+    if (m_tabCleanupAction) {
+        m_tabCleanupAction->setText(tr("Cleanup"));
     }
-    if (m_tabXbpsAction) {
-        m_tabXbpsAction->setText(tr("XBPS Manager"));
-    }
-    if (m_tabAppImagesAction) {
-        m_tabAppImagesAction->setText(tr("AppImage Manager"));
-    }
-    if (m_tabServicesAction) {
-        m_tabServicesAction->setText(tr("Services"));
-    }
-    if (m_tabMaintenanceAction) {
-        m_tabMaintenanceAction->setText(tr("Maintenance"));
-    }
-    if (m_tabLogAction) {
-        m_tabLogAction->setText(tr("Log"));
+    if (m_tabSystemAction) {
+        m_tabSystemAction->setText(tr("System"));
     }
 
     // Refresh live views so dynamic labels, categories, and button captions update immediately.
@@ -3162,14 +3713,31 @@ void MainWindow::retranslateUi()
         rebuildAppList(keepId);
         populateOrphansTab();
         populateAppImagesTab(keepSlug);
-    } else if (m_orphanTitleLabel) {
-        m_orphanTitleLabel->setText(tr("Scanning for orphan leftovers…"));
-        styleDynamicTitlePill(m_orphanTitlePill, m_orphanTitleLabel, m_infoColor);
+    } else {
+        if (m_appsTitleLabel && m_appList) {
+            const int visible = m_appList->count();
+            const QString blueHex = palette().color(QPalette::Highlight).name();
+            m_appsTitleLabel->setText(
+                QStringLiteral("%1 · <span style=\"color:%2;\">%3</span> %4")
+                    .arg(tr("Installed Apps").toHtmlEscaped(), blueHex)
+                    .arg(visible)
+                    .arg(tr("in total").toHtmlEscaped()));
+            m_appsTitleLabel->adjustSize();
+            m_appsTitleLabel->move(12, qMax(0, 10 - m_appsTitleLabel->height() / 2));
+            m_appsTitleLabel->raise();
+        }
+        if (m_orphanTitleLabel) {
+            m_orphanTitleLabel->setText(tr("Scanning for orphan leftovers…"));
+            styleDynamicTitlePill(m_orphanTitlePill, m_orphanTitleLabel, m_infoColor);
+        }
     }
     if (m_windowLoadingOverlay && m_windowLoadingOverlay->isLoading() && !m_windowLoadingOrder.isEmpty()) {
         const QString &activeKey = m_windowLoadingOrder.last();
         if (activeKey == QLatin1String("rescan")) {
-            m_windowLoadingMessages.insert(activeKey, tr("Analyzing installed applications…"));
+            m_windowLoadingMessages.insert(
+                activeKey,
+                m_rescanFromAutoRefresh ? tr("Auto-refreshing installed applications…")
+                                        : tr("Analyzing installed applications…"));
         } else if (activeKey == QLatin1String("xbps_catalog")) {
             m_windowLoadingMessages.insert(activeKey, tr("Reading configured XBPS repositories from this host…"));
         } else if (activeKey == QLatin1String("kde_refresh")) {
@@ -3180,11 +3748,65 @@ void MainWindow::retranslateUi()
     updatePathActionButtons();
     updateOrphanActionButtons();
     updateXbpsSummary();
-    updateXbpsActionButtons();
+    if (m_xbpsCatalogLoaded) {
+        onXbpsCurrentRowChanged();
+    } else {
+        updateXbpsActionButtons();
+    }
+}
+
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+    QMainWindow::resizeEvent(event);
+    if (m_tabPopupVisible) {
+        m_suppressedHoverTabIdx = -1;
+        hideCategoryTabMenu();
+    }
+    if (isVisible()
+        && !(windowState() & (Qt::WindowMaximized | Qt::WindowFullScreen | Qt::WindowMinimized))) {
+        m_normalWindowSize = event->size();
+    }
+}
+
+QString MainWindow::activeBlockingOperationName() const
+{
+    if (m_xbpsActionBusy) {
+        return tr("an XBPS package operation");
+    }
+    if (m_uninstallBusy) {
+        return tr("an application uninstallation");
+    }
+    if (m_appImageActionBusy) {
+        return tr("an AppImage operation");
+    }
+    if (m_maintenancePanel && m_maintenancePanel->isRunning()) {
+        return tr("a Maintenance job");
+    }
+    if (m_servicesPanel && m_servicesPanel->isBusy()) {
+        return tr("a Services (runit) operation");
+    }
+    if (m_kdeRefreshBusy) {
+        return tr("a KDE Plasma desktop refresh");
+    }
+    if (m_updateApplyBusy) {
+        return tr("a Nexoid update");
+    }
+    return {};
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (m_blockCloseWhileBusy) {
+        const QString activeOp = activeBlockingOperationName();
+        if (!activeOp.isEmpty()) {
+            event->ignore();
+            showMessage(KMessageWidget::Warning,
+                        tr("Cannot close Nexoid while %1 is running. Wait for it to finish or override this protection in Settings → Danger Zone.")
+                            .arg(activeOp),
+                        true);
+            return;
+        }
+    }
     if (m_windowLoadingOverlay) {
         m_windowLoadingOverlay->stopLoading(true);
     }
@@ -3237,7 +3859,17 @@ void MainWindow::setupAutoRefreshTimer()
     m_autoRefreshTimer->setSingleShot(false);
 
     connect(m_autoRefreshTimer, &QTimer::timeout, this, [this] {
-        if (!m_autoRefreshEnabled || m_uninstallBusy || QApplication::activeModalWidget()) {
+        if (!m_autoRefreshEnabled
+            || !isVisible()
+            || isMinimized()
+            || m_uninstallBusy
+            || m_xbpsActionBusy
+            || m_appImageActionBusy
+            || m_kdeRefreshBusy
+            || m_updateApplyBusy
+            || (m_maintenancePanel && m_maintenancePanel->isRunning())
+            || (m_servicesPanel && m_servicesPanel->isBusy())
+            || QApplication::activeModalWidget()) {
             return;
         }
         const QString keepId = currentApp() ? currentApp()->desktopId : QString();
@@ -3331,13 +3963,15 @@ void MainWindow::rescanAll(const QString &preserveDesktopId, bool fromLiveWatche
     stopRescanWorker();
     stopSizeWorker();
     m_iconCache.clear();
-    if (!fromLiveWatcher) {
-        if (m_orphanTitleLabel) {
-            m_orphanTitleLabel->setText(tr("Scanning for orphan leftovers…"));
-            styleDynamicTitlePill(m_orphanTitlePill, m_orphanTitleLabel, m_infoColor);
-        }
-        beginWindowLoading(QStringLiteral("rescan"), tr("Analyzing installed applications…"));
+    m_rescanFromAutoRefresh = fromLiveWatcher;
+    if (m_orphanTitleLabel) {
+        m_orphanTitleLabel->setText(tr("Scanning for orphan leftovers…"));
+        styleDynamicTitlePill(m_orphanTitlePill, m_orphanTitleLabel, m_infoColor);
     }
+    beginWindowLoading(
+        QStringLiteral("rescan"),
+        fromLiveWatcher ? tr("Auto-refreshing installed applications…")
+                        : tr("Analyzing installed applications…"));
 
     const quint64 rescanGen = ++m_rescanGeneration;
     auto cancelFlag = std::make_shared<std::atomic_bool>(false);
@@ -3437,14 +4071,16 @@ void MainWindow::rescanAll(const QString &preserveDesktopId, bool fromLiveWatche
         }
 
         bool hasFlatpakApps = false;
+        bool hasHostedApps = false;
         for (const DesktopAppInfo &a : snap->apps) {
             if (a.origin == AppOrigin::Flatpak) {
                 hasFlatpakApps = true;
-                break;
+            } else if (a.origin == AppOrigin::Hosted) {
+                hasHostedApps = true;
             }
         }
-        // Skip expensive /proc/<pid>/environ reads when no AppImages are installed.
-        snap->procMon.refresh(!snap->appImages.isEmpty(), hasFlatpakApps);
+        // Skip expensive /proc/<pid>/environ reads when no AppImages or hosted apps are installed.
+        snap->procMon.refresh(!snap->appImages.isEmpty() || hasHostedApps, hasFlatpakApps);
         if (cancelFlag->load(std::memory_order_relaxed)) {
             return;
         }
@@ -3687,6 +4323,20 @@ void MainWindow::startSizeWorker()
                 Qt::QueuedConnection);
         }
 
+        // If user enabled Sort by Size, re-sort Installed Apps once all app sizes are measured.
+        if (!cancelFlag->load(std::memory_order_relaxed) && guard) {
+            QMetaObject::invokeMethod(
+                guard,
+                [guard, gen]() {
+                    if (!guard || gen != guard->m_scanGeneration || !guard->m_sortAppsBySize) {
+                        return;
+                    }
+                    const QString keepId = guard->currentApp() ? guard->currentApp()->desktopId : QString();
+                    guard->rebuildAppList(keepId);
+                },
+                Qt::QueuedConnection);
+        }
+
         // Measure orphan leftover sizes in the same background worker and apply in one batched UI update.
         struct OrphanSizeResult {
             int index = 0;
@@ -3828,6 +4478,60 @@ QIcon MainWindow::resolveAppIcon(const DesktopAppInfo &app) const
     return QIcon::fromTheme(QStringLiteral("application-x-executable"));
 }
 
+void MainWindow::updateAppSortButtonUi()
+{
+    if (!m_appSortButton) {
+        return;
+    }
+    m_appSortButton->setToolTip(
+        m_sortAppsBySize
+            ? tr("Sorted by disk size (largest first) — click to restore alphabetical order (A–Z)")
+            : tr("Sort applications by real disk size (largest first) — currently A–Z"));
+}
+
+void MainWindow::applyPathsTreeLockStyle(bool locked)
+{
+    if (!m_pathsTree || m_pathsTreeLocked == locked) {
+        return;
+    }
+    m_pathsTreeLocked = locked;
+
+    const bool dark = palette().color(QPalette::Window).lightness() < 128;
+    const QColor accent = palette().color(QPalette::Active, QPalette::Highlight);
+    const QString mutedCol = dark ? QStringLiteral("#9aa4ae") : QStringLiteral("#55606c");
+    const QString borderCol = dark ? QStringLiteral("#3b4045") : QStringLiteral("#c4cbd2");
+    const QString bgCol = locked
+        ? (dark ? QStringLiteral("#232629") : QStringLiteral("#eef1f4"))
+        : palette().color(QPalette::Base).name();
+    const QString fgCol = locked
+        ? mutedCol
+        : palette().color(QPalette::WindowText).name();
+
+    if (locked) {
+        const QSignalBlocker treeBlocker(m_pathsTree);
+        m_pathsTree->clearSelection();
+        m_pathsTree->setCurrentItem(nullptr);
+    }
+    m_pathsTree->setSelectionMode(locked ? QAbstractItemView::NoSelection : QAbstractItemView::SingleSelection);
+    m_pathsTree->setFocusPolicy(locked ? Qt::NoFocus : Qt::StrongFocus);
+    m_pathsTree->setContextMenuPolicy(locked ? Qt::NoContextMenu : Qt::CustomContextMenu);
+    m_pathsTree->header()->setSectionsClickable(!locked);
+
+    QString css = buildIntegratedTableStyle(
+        QStringLiteral("QTreeWidget#pathsTree"), bgCol, borderCol, accent, fgCol, mutedCol, dark);
+    if (locked) {
+        css += QStringLiteral(
+            "QTreeWidget#pathsTree::item:hover,"
+            "QTreeWidget#pathsTree::item:selected,"
+            "QTreeWidget#pathsTree::item:selected:active,"
+            "QTreeWidget#pathsTree::item:selected:!active {"
+            "  background: transparent;"
+            "  border: none;"
+            "}");
+    }
+    m_pathsTree->setStyleSheet(css);
+}
+
 void MainWindow::rebuildAppList(const QString &preserveDesktopId)
 {
     const QString keepId = !preserveDesktopId.isEmpty()
@@ -3838,14 +4542,15 @@ void MainWindow::rebuildAppList(const QString &preserveDesktopId)
     const QString originMode = m_originFilter->currentData().toString();
     const bool showTerminal = m_showTerminalApps;
 
-    m_appList->blockSignals(true);
-    m_appList->clear();
-
-    int restoreRow = -1;
+    QVector<int> matchedIndices;
+    matchedIndices.reserve(m_apps.size());
 
     for (int i = 0; i < m_apps.size(); ++i) {
         const DesktopAppInfo &app = m_apps.at(i);
         if (app.isTerminal && !showTerminal) {
+            continue;
+        }
+        if (app.origin == AppOrigin::Hosted && m_hideHostedApps) {
             continue;
         }
 
@@ -3856,6 +4561,9 @@ void MainWindow::rebuildAppList(const QString &preserveDesktopId)
             continue;
         }
         if (originMode == QLatin1String("appimage") && app.origin != AppOrigin::AppImage) {
+            continue;
+        }
+        if (originMode == QLatin1String("hosted") && app.origin != AppOrigin::Hosted) {
             continue;
         }
         if (originMode == QLatin1String("local") && app.origin != AppOrigin::Local) {
@@ -3874,21 +4582,60 @@ void MainWindow::rebuildAppList(const QString &preserveDesktopId)
                 || app.binaryName.contains(query, Qt::CaseInsensitive)
                 || app.flatpakId.contains(query, Qt::CaseInsensitive)
                 || app.appImageSlug.contains(query, Qt::CaseInsensitive)
+                || app.hostedPlatform.contains(query, Qt::CaseInsensitive)
+                || app.hostedAppId.contains(query, Qt::CaseInsensitive)
                 || app.xbpsPackage.contains(query, Qt::CaseInsensitive);
             if (!match) {
                 continue;
             }
         }
+        matchedIndices.append(i);
+    }
 
+    if (m_sortAppsBySize) {
+        std::stable_sort(matchedIndices.begin(), matchedIndices.end(), [this](int a, int b) {
+            const DesktopAppInfo &da = m_apps.at(a);
+            const DesktopAppInfo &db = m_apps.at(b);
+            if (da.sizesComputed != db.sizesComputed) {
+                return da.sizesComputed;
+            }
+            if (da.totalSizeBytes != db.totalSizeBytes) {
+                return da.totalSizeBytes > db.totalSizeBytes;
+            }
+            return QString::localeAwareCompare(da.name, db.name) < 0;
+        });
+    }
+
+    m_appList->setUpdatesEnabled(false);
+    m_appList->blockSignals(true);
+    m_appList->clear();
+
+    int restoreRow = -1;
+
+    for (int i : matchedIndices) {
+        const DesktopAppInfo &app = m_apps.at(i);
         const auto runStatus = m_processMonitor.statusForApp(app);
-        const QString fullId = !app.flatpakId.isEmpty()
-            ? app.flatpakId
-            : (app.origin == AppOrigin::AppImage && !app.appImageSlug.isEmpty()
-                   ? app.appImageSlug
-                   : (app.isSystemDangerous && !app.xbpsPackage.isEmpty() ? app.xbpsPackage : app.desktopId));
+        QString fullId;
+        if (!app.flatpakId.isEmpty()) {
+            fullId = app.flatpakId;
+        } else if (app.origin == AppOrigin::AppImage && !app.appImageSlug.isEmpty()) {
+            fullId = app.appImageSlug;
+        } else if (app.origin == AppOrigin::Hosted) {
+            if (app.hostedKind == HostedAppKind::Steam && !app.hostedAppId.isEmpty()) {
+                fullId = tr("App %1").arg(app.hostedAppId);
+            } else if (!app.hostedAppId.isEmpty()) {
+                fullId = app.hostedAppId;
+            } else {
+                fullId = app.desktopId;
+            }
+        } else if (app.isSystemDangerous && !app.xbpsPackage.isEmpty()) {
+            fullId = app.xbpsPackage;
+        } else {
+            fullId = app.desktopId;
+        }
         const QString typeLabel = app.isSystemDangerous
             ? tr("System")
-            : (app.isTerminal ? tr("Terminal") : originLabel(app.origin));
+            : (app.isTerminal ? tr("Terminal") : appOriginBadge(app));
         const QString listSub = QStringLiteral("%1 · %2").arg(typeLabel, fullId);
 
         auto *item = new QListWidgetItem(resolveAppIcon(app), app.name, m_appList);
@@ -3911,6 +4658,7 @@ void MainWindow::rebuildAppList(const QString &preserveDesktopId)
         m_appList->setCurrentRow(restoreRow);
     }
     m_appList->blockSignals(false);
+    m_appList->setUpdatesEnabled(true);
 
     const int visible = m_appList->count();
     const QString blueHex = palette().color(QPalette::Highlight).name();
@@ -3947,11 +4695,18 @@ void MainWindow::onRescanClicked()
     m_pendingRescanCompleteBanner = true;
     const QString keepId = currentApp() ? currentApp()->desktopId : QString();
     rescanAll(keepId, false);
-    if (m_xbpsCatalogLoaded) {
+    const int activeTab = m_tabs ? m_tabs->currentIndex() : -1;
+    const bool onXbps = (activeTab == kTabApplications
+                         && m_appsSubStack
+                         && m_appsSubStack->currentIndex() == kSubAppsXbps);
+    if (m_xbpsCatalogLoaded || onXbps) {
         loadXbpsCatalog(true);
     }
     if (m_servicesPanel) {
         m_servicesPanel->refreshIfLoaded();
+    }
+    if (m_maintenancePanel) {
+        m_maintenancePanel->refreshSystemInfo();
     }
 }
 
@@ -3980,6 +4735,7 @@ void MainWindow::populateSelectedApp()
             m_updateAppImageOverviewButton->hide();
         }
         m_selectedSummaryLabel->clear();
+        applyPathsTreeLockStyle(false);
         m_runningCard->hide();
         m_cautionCard->hide();
         m_safeDefaultsButton->setEnabled(false);
@@ -4008,7 +4764,79 @@ void MainWindow::populateSelectedApp()
                                                 : tr("measuring…"));
     }
     QString subtitle = statsText;
-    const QString localizedCmt = localizedDesktopComment(*app, m_language);
+    QString localizedCmt = localizedDesktopComment(*app, m_language);
+
+    // Dynamic bidirectional EN <-> ES description translation with local DB caching.
+    if (m_autoTranslateAppImages) {
+        const bool wantEs = (m_language == QLatin1String("es_ES"));
+        const QString targetLang = wantEs ? QStringLiteral("es") : QStringLiteral("en");
+        const QString missingTarget = wantEs ? app->commentEs : app->comment;
+        const QString availableSource = wantEs ? app->comment : app->commentEs;
+        const bool sameFallback = !app->comment.isEmpty() && !app->commentEs.isEmpty()
+            && app->comment.compare(app->commentEs, Qt::CaseInsensitive) == 0;
+
+        if ((missingTarget.isEmpty() || sameFallback) && !availableSource.isEmpty()) {
+            const QString srcLang = TranslationEngine::detectLanguage(
+                availableSource, wantEs ? QStringLiteral("en") : QStringLiteral("es"));
+            if (srcLang != targetLang) {
+                const TranslationOutcome cached = TranslationEngine::lookupCached(
+                    availableSource, srcLang, targetLang);
+                if (cached.ok && !cached.text.isEmpty()) {
+                    DesktopAppInfo &mutableApp = m_apps[m_currentAppIndex];
+                    if (wantEs) {
+                        mutableApp.commentEs = cached.text;
+                    } else {
+                        mutableApp.comment = cached.text;
+                    }
+                    localizedCmt = cached.text;
+                } else if (QGuiApplication::platformName() != QLatin1String("offscreen")) {
+                    const QString reqKey = app->desktopId + QLatin1Char('|') + targetLang;
+                    if (!m_appCommentTranslatingKeys.contains(reqKey)) {
+                        m_appCommentTranslatingKeys.insert(reqKey);
+                        const QString desktopId = app->desktopId;
+                        const QString srcText = availableSource;
+                        QPointer<MainWindow> guard(this);
+                        QThread *worker = QThread::create([guard, desktopId, reqKey, srcText, srcLang, targetLang, wantEs]() {
+                            const TranslationOutcome translated = TranslationEngine::translate(
+                                srcText, srcLang, targetLang, true);
+                            if (!guard) {
+                                return;
+                            }
+                            QMetaObject::invokeMethod(
+                                guard,
+                                [guard, desktopId, reqKey, translated, wantEs]() {
+                                    if (!guard) {
+                                        return;
+                                    }
+                                    guard->m_appCommentTranslatingKeys.remove(reqKey);
+                                    if (!translated.ok || translated.text.isEmpty()) {
+                                        return;
+                                    }
+                                    for (DesktopAppInfo &item : guard->m_apps) {
+                                        if (item.desktopId == desktopId) {
+                                            if (wantEs) {
+                                                item.commentEs = translated.text;
+                                            } else {
+                                                item.comment = translated.text;
+                                            }
+                                            break;
+                                        }
+                                    }
+                                    if (const DesktopAppInfo *cur = guard->currentApp();
+                                        cur && cur->desktopId == desktopId) {
+                                        guard->populateSelectedApp();
+                                    }
+                                },
+                                Qt::QueuedConnection);
+                        });
+                        trackWorkerThread(worker);
+                        worker->start();
+                    }
+                }
+            }
+        }
+    }
+
     if (!localizedCmt.isEmpty()) {
         subtitle += QStringLiteral(" · ") + localizedCmt;
     }
@@ -4021,16 +4849,30 @@ void MainWindow::populateSelectedApp()
             ? tr("Binary location could not be resolved for this application")
             : tr("Open binary location in Dolphin:\n%1").arg(binTarget));
 
+    const auto runStatus = m_processMonitor.statusForApp(*app);
+    const bool appRunning = runStatus.running;
+    const QString runningLockTip = tr("Close %1 first before modifying or removing its data.").arg(app->name);
+
     if (m_updateAppImageOverviewButton) {
         const bool isManagedAppImage = (app->origin == AppOrigin::AppImage && !app->appImageSlug.isEmpty());
         m_updateAppImageOverviewButton->setVisible(isManagedAppImage);
-        m_updateAppImageOverviewButton->setEnabled(isManagedAppImage && !m_appImageActionBusy && !m_uninstallBusy);
+        m_updateAppImageOverviewButton->setEnabled(
+            isManagedAppImage && !appRunning && !m_appImageActionBusy && !m_uninstallBusy);
+        if (isManagedAppImage) {
+            m_updateAppImageOverviewButton->setToolTip(
+                appRunning
+                    ? runningLockTip
+                    : tr("Replace this installed AppImage with a newer .AppImage file while preserving its configs and data"));
+        }
     }
 
     QString protectReason;
     if (UninstallEngine::isProtectedFromUninstall(*app, &protectReason, m_includeDangerousSystem)) {
         m_uninstallButton->setEnabled(false);
         m_uninstallButton->setToolTip(protectReason);
+    } else if (appRunning) {
+        m_uninstallButton->setEnabled(false);
+        m_uninstallButton->setToolTip(runningLockTip);
     } else {
         m_uninstallButton->setEnabled(!m_uninstallBusy);
         if (app->origin == AppOrigin::Flatpak) {
@@ -4039,18 +4881,21 @@ void MainWindow::populateSelectedApp()
             m_uninstallButton->setToolTip(tr("Completely uninstall XBPS package %1 (xbps-remove -R) and remove all traces").arg(app->xbpsPackage));
         } else if (app->origin == AppOrigin::AppImage) {
             m_uninstallButton->setToolTip(tr("Completely remove installed AppImage %1 (%2), its desktop entry, and optionally its configs/data").arg(app->name, app->appImageRootDir));
+        } else if (app->origin == AppOrigin::Hosted) {
+            m_uninstallButton->setToolTip(tr("Remove %1 desktop shortcut (%2) without uninstalling its host launcher or browser").arg(app->name, appOriginBadge(*app)));
         } else {
             m_uninstallButton->setToolTip(tr("Completely remove local app %1 (binary, launcher, icons, and user data)").arg(app->name));
         }
     }
 
-    const auto runStatus = m_processMonitor.statusForApp(*app);
-    if (runStatus.running) {
+    applyPathsTreeLockStyle(appRunning);
+
+    if (appRunning) {
         const int n = runStatus.pids.size();
         const QString runBody =
             n == 1
-                ? tr("Active process detected (PID %1) — close before resetting so settings aren't overwritten.").arg(runStatus.pids.first())
-                : tr("%1 active processes detected — close before resetting so settings aren't overwritten.").arg(n);
+                ? tr("Active process detected (PID %1) — data modifications are locked until this app is closed.").arg(runStatus.pids.first())
+                : tr("%1 active processes detected — data modifications are locked until this app is closed.").arg(n);
         m_runStatusLabel->setText(
             QStringLiteral("<span style=\"color:%1; font-weight:600;\">%2:</span> %3")
                 .arg(m_posColor.name(), tr("Running").toHtmlEscaped(), runBody.toHtmlEscaped()));
@@ -4097,22 +4942,43 @@ void MainWindow::populateSelectedApp()
         m_cautionCard->hide();
     }
 
-    // Populate tree items
+    // Populate tree items (preserve selected path across live retranslation/rescan)
+    const QString keepPath = selectedTreePath();
     m_updatingTree = true;
     const int prevSortCol = m_pathsTree->header()->sortIndicatorSection();
     const Qt::SortOrder prevSortOrd = m_pathsTree->header()->sortIndicatorOrder();
+    m_pathsTree->setUpdatesEnabled(false);
     m_pathsTree->setSortingEnabled(false);
     m_pathsTree->clear();
 
+    const QIcon rawFolderIcon = QIcon::fromTheme(QStringLiteral("folder"));
+    const QIcon rawFileIcon = QIcon::fromTheme(QStringLiteral("text-x-generic"));
+    const qreal dpr = devicePixelRatioF();
+    const QIcon folderRowIcon = appRunning
+        ? QIcon(rawFolderIcon.pixmap(QSize(16, 16), dpr, QIcon::Disabled))
+        : rawFolderIcon;
+    const QIcon fileRowIcon = appRunning
+        ? QIcon(rawFileIcon.pixmap(QSize(16, 16), dpr, QIcon::Disabled))
+        : rawFileIcon;
+
+    QTreeWidgetItem *restorePathItem = nullptr;
     for (int i = 0; i < app->paths.size(); ++i) {
         const AppDataPath &p = app->paths.at(i);
 
         auto *ti = new SizeTreeWidgetItem(m_pathsTree);
-        ti->setFlags(ti->flags() | Qt::ItemIsUserCheckable);
-        ti->setCheckState(0, p.defaultSelected ? Qt::Checked : Qt::Unchecked);
+        if (appRunning) {
+            ti->setFlags((ti->flags() | Qt::ItemIsEnabled) & ~(Qt::ItemIsSelectable | Qt::ItemIsUserCheckable));
+            ti->setData(0, Qt::CheckStateRole, QVariant());
+        } else {
+            ti->setFlags(ti->flags() | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+            ti->setCheckState(0, p.defaultSelected ? Qt::Checked : Qt::Unchecked);
+        }
         ti->setText(0, displayHomePath(p.path));
-        ti->setIcon(0, QIcon::fromTheme(p.isDirectory ? QStringLiteral("folder") : QStringLiteral("text-x-generic")));
+        ti->setIcon(0, p.isDirectory ? folderRowIcon : fileRowIcon);
         ti->setData(0, kPathIndexRole, i);
+        if (!keepPath.isEmpty() && p.path == keepPath) {
+            restorePathItem = ti;
+        }
 
         QString tip = p.path;
         if (!p.note.isEmpty()) {
@@ -4120,6 +4986,9 @@ void MainWindow::populateSelectedApp()
         }
         if (!p.contentSummary.isEmpty()) {
             tip += QStringLiteral("\n") + tr("Inside file: %1").arg(p.contentSummary);
+        }
+        if (appRunning) {
+            tip += QStringLiteral("\n") + runningLockTip;
         }
         ti->setToolTip(0, tip);
 
@@ -4131,6 +5000,9 @@ void MainWindow::populateSelectedApp()
         case EntryCategory::State: catCol = m_mutedColor; break;
         case EntryCategory::Data: catCol = m_warnColor; break;
         case EntryCategory::FlatpakOverride: catCol = m_critColor; break;
+        }
+        if (appRunning) {
+            catCol.setAlpha(155);
         }
         ti->setForeground(1, QBrush(catCol));
         QFont catFont = ti->font(1);
@@ -4152,6 +5024,10 @@ void MainWindow::populateSelectedApp()
         ti->setText(3, contentsText);
         ti->setToolTip(3, contentsText);
         ti->setForeground(3, QBrush(m_mutedColor));
+        if (appRunning) {
+            ti->setForeground(0, QBrush(m_mutedColor));
+            ti->setForeground(2, QBrush(m_mutedColor));
+        }
     }
     m_pathsTree->setSortingEnabled(true);
     if (prevSortCol >= 0) {
@@ -4159,9 +5035,22 @@ void MainWindow::populateSelectedApp()
     } else {
         m_pathsTree->header()->setSortIndicator(-1, Qt::AscendingOrder);
     }
+    if (restorePathItem && !appRunning) {
+        const QSignalBlocker treeBlocker(m_pathsTree);
+        m_pathsTree->setCurrentItem(restorePathItem);
+    } else if (appRunning) {
+        const QSignalBlocker treeBlocker(m_pathsTree);
+        m_pathsTree->clearSelection();
+        m_pathsTree->setCurrentItem(nullptr);
+    }
+    m_pathsTree->setUpdatesEnabled(true);
     m_updatingTree = false;
 
-    m_safeDefaultsButton->setEnabled(!app->paths.isEmpty());
+    m_safeDefaultsButton->setEnabled(!app->paths.isEmpty() && !appRunning);
+    m_safeDefaultsButton->setToolTip(
+        appRunning
+            ? runningLockTip
+            : tr("Select Config, Cache, and State only (uncheck Data and Flatpak Override)"));
 
     if (app->paths.isEmpty()) {
         m_pathsStack->setCurrentIndex(kPathsEmptyPage);
@@ -4183,13 +5072,17 @@ void MainWindow::onPathItemChanged(QTreeWidgetItem *item, int column)
     if (m_updatingTree || !item || column != 0) {
         return;
     }
+    const DesktopAppInfo *app = currentApp();
+    if (app && m_processMonitor.statusForApp(*app).running) {
+        return;
+    }
     updateSelectionSummary();
 }
 
 void MainWindow::onSelectSafeDefaults()
 {
     const DesktopAppInfo *app = currentApp();
-    if (!app) {
+    if (!app || m_processMonitor.statusForApp(*app).running) {
         return;
     }
     m_updatingTree = true;
@@ -4247,29 +5140,27 @@ void MainWindow::updateSelectionSummary()
     m_resetButton->setIcon(QIcon::fromTheme(
         permanent ? QStringLiteral("edit-delete") : QStringLiteral("user-trash")));
 
-    auto setPillStyle = [](QLabel *pill, const QColor &col) {
-        pill->setStyleSheet(
-            QStringLiteral("background-color: rgba(%1, %2, %3, 38);"
-                           " color: %4;"
-                           " border: 1px solid rgba(%1, %2, %3, 145);"
-                           " padding: 2px 8px;"
-                           " border-radius: 5px;")
-                .arg(col.red())
-                .arg(col.green())
-                .arg(col.blue())
-                .arg(col.name()));
-    };
+    const bool appRunning = app && m_processMonitor.statusForApp(*app).running;
+    if (appRunning) {
+        styleSummaryPill(m_selectedSummaryLabel, m_warnColor);
+        m_selectedSummaryLabel->setText(tr("Locked · App Running"));
+        m_resetButton->setText(permanent ? tr("Delete Permanently") : tr("Move to Trash"));
+        m_resetButton->setEnabled(false);
+        m_resetButton->setToolTip(tr("Close %1 first before modifying or removing its data.").arg(app->name));
+        return;
+    }
 
     if (!app || selected.isEmpty()) {
-        setPillStyle(m_selectedSummaryLabel, m_mutedColor);
+        styleSummaryPill(m_selectedSummaryLabel, m_mutedColor);
         m_selectedSummaryLabel->setText(tr("0 items selected"));
         m_resetButton->setText(permanent ? tr("Delete Permanently") : tr("Move to Trash"));
         m_resetButton->setEnabled(false);
+        m_resetButton->setToolTip(tr("Remove the checked items to reset this application to default settings"));
         return;
     }
 
     const QString sizeStr = app->sizesComputed ? formatSize(bytes) : tr("measuring…");
-    setPillStyle(m_selectedSummaryLabel, m_normalColor);
+    styleSummaryPill(m_selectedSummaryLabel, m_normalColor);
     m_selectedSummaryLabel->setText(
         tr("%1 %2 · %3")
             .arg(selected.size())
@@ -4281,6 +5172,7 @@ void MainWindow::updateSelectionSummary()
     } else {
         m_resetButton->setText(tr("Move to Trash (%1)").arg(sizeStr));
     }
+    m_resetButton->setToolTip(tr("Remove the checked items to reset this application to default settings"));
     m_resetButton->setEnabled(true);
 }
 
@@ -4300,6 +5192,9 @@ void MainWindow::onPermanentDeleteToggled(bool checked)
 
 QString MainWindow::selectedTreePath() const
 {
+    if (m_pathsTreeLocked) {
+        return {};
+    }
     const DesktopAppInfo *app = currentApp();
     const QTreeWidgetItem *ti = m_pathsTree->currentItem();
     if (!app || !ti) {
@@ -4314,10 +5209,19 @@ QString MainWindow::selectedTreePath() const
 
 void MainWindow::updatePathActionButtons()
 {
-    const QString path = selectedTreePath();
-    const bool hasSelection = !path.isEmpty();
-    const bool isDir = hasSelection && QFileInfo(path).isDir();
-    const bool textFile = hasSelection && !isDir && isTextFile(path);
+    const DesktopAppInfo *app = currentApp();
+    const QTreeWidgetItem *ti = m_pathsTreeLocked ? nullptr : m_pathsTree->currentItem();
+    const AppDataPath *selectedPath = nullptr;
+    if (app && ti) {
+        const int idx = ti->data(0, kPathIndexRole).toInt();
+        if (idx >= 0 && idx < app->paths.size()) {
+            selectedPath = &app->paths.at(idx);
+        }
+    }
+
+    const bool hasSelection = (selectedPath != nullptr && !selectedPath->path.isEmpty());
+    const bool isDir = hasSelection && (selectedPath->isDirectory || QFileInfo(selectedPath->path).isDir());
+    const bool textFile = hasSelection && !isDir && isTextFile(selectedPath->path);
 
     m_showFolderButton->setEnabled(hasSelection);
     m_copyPathButton->setEnabled(hasSelection);
@@ -4332,92 +5236,78 @@ void MainWindow::updatePathActionButtons()
         m_showFolderButton->setToolTip(tr("Reveal the selected file in Dolphin"));
     }
 
-    const DesktopAppInfo *app = currentApp();
-    const QTreeWidgetItem *ti = m_pathsTree->currentItem();
-    if (app && ti) {
-        const int idx = ti->data(0, kPathIndexRole).toInt();
-        if (idx >= 0 && idx < app->paths.size()) {
-            const AppDataPath &p = app->paths.at(idx);
-            const bool dark = palette().color(QPalette::Window).lightness() < 128;
-            const QColor violetCol(dark ? QStringLiteral("#c58af9") : QStringLiteral("#6f42c1"));
-            const QColor tealCol(dark ? QStringLiteral("#4fd1c5") : QStringLiteral("#0d7c74"));
+    if (selectedPath) {
+        const AppDataPath &p = *selectedPath;
+        const bool dark = palette().color(QPalette::Window).lightness() < 128;
+        const QColor violetCol(dark ? QStringLiteral("#c58af9") : QStringLiteral("#6f42c1"));
+        const QColor tealCol(dark ? QStringLiteral("#4fd1c5") : QStringLiteral("#0d7c74"));
 
-            auto setPill = [](QLabel *pill, const QColor &col, const QString &text, const QString &tip = QString()) {
-                if (text.isEmpty()) {
-                    pill->hide();
-                    return;
-                }
-                pill->setStyleSheet(
-                    QStringLiteral("background-color: rgba(%1, %2, %3, 38);"
-                                   " color: %4;"
-                                   " border: 1px solid rgba(%1, %2, %3, 145);"
-                                   " padding: 2px 8px;"
-                                   " border-radius: 5px;")
-                        .arg(col.red())
-                        .arg(col.green())
-                        .arg(col.blue())
-                        .arg(col.name()));
-                pill->setText(text);
-                pill->setToolTip(tip);
-                pill->show();
-            };
-
-            if (m_detailsPathLabel) {
-                m_detailsPathLabel->setText(displayHomePath(p.path));
-                m_detailsPathLabel->setToolTip(p.path);
+        auto setPill = [](QLabel *pill, const QColor &col, const QString &text) {
+            if (text.isEmpty()) {
+                pill->hide();
+                return;
             }
-            m_pathNoteLabel->setText(!p.note.isEmpty() ? p.note : p.path);
+            styleSummaryPill(pill, col);
+            pill->setText(text);
+            pill->setToolTip(QString());
+            pill->show();
+        };
 
-            QColor catCol = m_infoColor;
-            switch (p.category) {
-            case EntryCategory::Config: catCol = m_infoColor; break;
-            case EntryCategory::Cache: catCol = m_posColor; break;
-            case EntryCategory::State: catCol = violetCol; break;
-            case EntryCategory::Data: catCol = m_brandAccent; break;
-            case EntryCategory::FlatpakOverride: catCol = dark ? QColor(QStringLiteral("#ff7b86")) : m_critColor; break;
-            }
-            setPill(m_pathPillCategory, catCol, tr("Category: %1").arg(categoryLabel(p.category)));
-
-            QColor confCol = violetCol;
-            if (p.confidence == MatchConfidence::Exact) {
-                confCol = m_posColor;
-            } else if (p.confidence == MatchConfidence::Curated) {
-                confCol = m_brandAccent;
-            }
-            setPill(m_pathPillConfidence, confCol, tr("Match: %1").arg(confidenceLabel(p.confidence)));
-
-            QString typeStr;
-            if (p.isSymlink) {
-                typeStr = tr("Symlink");
-            } else if (p.isDirectory) {
-                typeStr = (app->sizesComputed && p.itemCount > 0)
-                    ? tr("Folder (%1)").arg(p.itemCount)
-                    : tr("Folder");
-            } else {
-                typeStr = tr("File");
-            }
-            setPill(m_pathPillType, violetCol, typeStr, p.path);
-
-            setPill(m_pathPillSize,
-                    m_posColor,
-                    tr("Size: %1").arg(app->sizesComputed ? formatSize(p.sizeBytes) : tr("…")));
-
-            if (!p.contentSummary.isEmpty()) {
-                QString summary = p.contentSummary;
-                if (summary.size() > 54) {
-                    summary = summary.left(53).trimmed() + QStringLiteral("…");
-                }
-                setPill(m_pathPillContents, tealCol, tr("Inside: %1").arg(summary), p.contentSummary);
-            } else {
-                m_pathPillContents->hide();
-            }
-
-            if (m_detailsBody) {
-                m_detailsBody->setVisible(m_detailsExpanded);
-            }
-            m_detailsCard->show();
-            return;
+        if (m_detailsPathLabel) {
+            m_detailsPathLabel->setText(displayHomePath(p.path));
+            m_detailsPathLabel->setToolTip(p.path);
         }
+        m_pathNoteLabel->setText(!p.note.isEmpty() ? p.note : p.path);
+
+        QColor catCol = m_infoColor;
+        switch (p.category) {
+        case EntryCategory::Config: catCol = m_infoColor; break;
+        case EntryCategory::Cache: catCol = m_posColor; break;
+        case EntryCategory::State: catCol = violetCol; break;
+        case EntryCategory::Data: catCol = m_brandAccent; break;
+        case EntryCategory::FlatpakOverride: catCol = dark ? QColor(QStringLiteral("#ff7b86")) : m_critColor; break;
+        }
+        setPill(m_pathPillCategory, catCol, tr("Category: %1").arg(categoryLabel(p.category)));
+
+        QColor confCol = violetCol;
+        if (p.confidence == MatchConfidence::Exact) {
+            confCol = m_posColor;
+        } else if (p.confidence == MatchConfidence::Curated) {
+            confCol = m_brandAccent;
+        }
+        setPill(m_pathPillConfidence, confCol, tr("Match: %1").arg(confidenceLabel(p.confidence)));
+
+        QString typeStr;
+        if (p.isSymlink) {
+            typeStr = tr("Symlink");
+        } else if (p.isDirectory) {
+            typeStr = (app->sizesComputed && p.itemCount > 0)
+                ? tr("Folder (%1)").arg(p.itemCount)
+                : tr("Folder");
+        } else {
+            typeStr = tr("File");
+        }
+        setPill(m_pathPillType, violetCol, typeStr);
+
+        setPill(m_pathPillSize,
+                m_posColor,
+                tr("Size: %1").arg(app->sizesComputed ? formatSize(p.sizeBytes) : tr("…")));
+
+        if (!p.contentSummary.isEmpty()) {
+            QString summary = p.contentSummary;
+            if (summary.size() > 54) {
+                summary = summary.left(53).trimmed() + QStringLiteral("…");
+            }
+            setPill(m_pathPillContents, tealCol, tr("Inside: %1").arg(summary));
+        } else {
+            m_pathPillContents->hide();
+        }
+
+        if (m_detailsBody) {
+            m_detailsBody->setVisible(m_detailsExpanded);
+        }
+        m_detailsCard->show();
+        return;
     }
     if (m_detailsBody) {
         m_detailsBody->hide();
@@ -4497,7 +5387,7 @@ void MainWindow::onCopyPath()
 
 void MainWindow::onPathContextMenu(const QPoint &pos)
 {
-    if (!m_pathsTree->itemAt(pos)) {
+    if (m_pathsTreeLocked || !m_pathsTree->itemAt(pos)) {
         return;
     }
     const QString path = selectedTreePath();
@@ -4544,6 +5434,13 @@ void MainWindow::onCloseAppClicked()
     QTimer::singleShot(900, this, [this, appId] {
         m_processMonitor.refresh();
         rebuildAppList(appId);
+        if (const DesktopAppInfo *cur = currentApp();
+            cur && cur->desktopId == appId && m_processMonitor.statusForApp(*cur).running) {
+            QTimer::singleShot(1600, this, [this, appId] {
+                m_processMonitor.refresh();
+                rebuildAppList(appId);
+            });
+        }
     });
 }
 
@@ -4661,9 +5558,8 @@ bool MainWindow::confirmResetDialog(const DesktopAppInfo &app,
 
     auto *title = new QLabel(titleText, &dialog);
     title->setFont(titleFont);
-    if (permanent) {
-        title->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(m_critColor.name()));
-    }
+    title->setStyleSheet(QStringLiteral("color: %1; background: transparent;")
+                             .arg((permanent ? m_critColor : m_infoColor).name()));
     fixWrappedHeight(title, headerTextW);
     headerCol->addWidget(title, 0, Qt::AlignLeft);
 
@@ -4787,6 +5683,13 @@ bool MainWindow::confirmResetDialog(const DesktopAppInfo &app,
     btnRow->setSpacing(8);
     btnRow->addStretch(1);
 
+    auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
+    cancelBtn->setIconSize(QSize(16, 16));
+    cancelBtn->setMinimumHeight(30);
+    cancelBtn->setDefault(true);
+    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
+    btnRow->addWidget(cancelBtn);
+
     auto *confirmBtn = new QPushButton(
         QIcon::fromTheme(permanent ? QStringLiteral("edit-delete") : QStringLiteral("user-trash")),
         permanent ? tr("Delete Permanently") : tr("Move to Trash"),
@@ -4795,13 +5698,6 @@ bool MainWindow::confirmResetDialog(const DesktopAppInfo &app,
     confirmBtn->setMinimumHeight(30);
     connect(confirmBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
     btnRow->addWidget(confirmBtn);
-
-    auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
-    cancelBtn->setIconSize(QSize(16, 16));
-    cancelBtn->setMinimumHeight(30);
-    cancelBtn->setDefault(true);
-    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
-    btnRow->addWidget(cancelBtn);
 
     pinConfirmDialogButtons(dialog, btnRow);
     fitDialogToContent(dialog, dialogWidth);
@@ -4821,6 +5717,15 @@ void MainWindow::onResetClicked()
 
     m_processMonitor.refresh();
     const auto runStatus = m_processMonitor.statusForApp(*app);
+    if (runStatus.running) {
+        const QString appId = app->desktopId;
+        const QString appName = app->name;
+        rebuildAppList(appId);
+        showMessage(KMessageWidget::Warning,
+                    tr("%1 is currently running. Close it first before resetting or deleting its data.").arg(appName),
+                    true);
+        return;
+    }
     const bool permanent = m_optDeletePermanent->isChecked();
     const bool createBackup = m_optCreateBackup->isChecked();
 
@@ -4946,12 +5851,16 @@ bool MainWindow::confirmUninstallDialog(const DesktopAppInfo &app,
     }
 
     const QString descText = tr("Source: %1 · %2")
-                                 .arg(originLabel(app.origin),
+                                 .arg(appOriginBadge(app),
                                       app.origin == AppOrigin::Flatpak
                                           ? app.flatpakId
                                           : (app.origin == AppOrigin::Native
                                                  ? app.xbpsPackageVersion
-                                                 : (app.origin == AppOrigin::AppImage ? app.appImageRootDir : app.desktopId)));
+                                                 : (app.origin == AppOrigin::AppImage
+                                                        ? app.appImageRootDir
+                                                        : (app.origin == AppOrigin::Hosted && !app.hostedAppId.isEmpty()
+                                                               ? app.hostedAppId
+                                                               : app.desktopId))));
     preferredContentW = qMax(preferredContentW, regularFm.horizontalAdvance(descText) + 50 + 4);
 
     const QString tracesText = app.origin == AppOrigin::AppImage
@@ -4967,10 +5876,12 @@ bool MainWindow::confirmUninstallDialog(const DesktopAppInfo &app,
 
     const QString localHdrText = app.origin == AppOrigin::AppImage
         ? tr("AppImage folder & desktop entry to remove")
-        : tr("Installed files to remove (source repos are never touched)");
+        : (app.origin == AppOrigin::Hosted
+               ? tr("Shortcut files to remove (host launcher/browser is never touched)")
+               : tr("Installed files to remove (source repos are never touched)"));
     QStringList allLocal = plan.rootPathsToRemove;
     allLocal.append(plan.userPathsToRemove);
-    if (app.origin == AppOrigin::Local || app.origin == AppOrigin::AppImage) {
+    if (app.origin == AppOrigin::Local || app.origin == AppOrigin::AppImage || app.origin == AppOrigin::Hosted) {
         considerRowWidth(boldFm.horizontalAdvance(localHdrText));
         for (const QString &path : allLocal) {
             considerRowWidth(fixedFm.horizontalAdvance(path));
@@ -5133,7 +6044,7 @@ bool MainWindow::confirmUninstallDialog(const DesktopAppInfo &app,
             }
         }
         layout->addWidget(pkgCard);
-    } else if (app.origin == AppOrigin::Local || app.origin == AppOrigin::AppImage) {
+    } else if (app.origin == AppOrigin::Local || app.origin == AppOrigin::AppImage || app.origin == AppOrigin::Hosted) {
         auto *filesCard = new QFrame(&dialog);
         filesCard->setObjectName(QStringLiteral("confirmLocalFilesCard"));
         filesCard->setStyleSheet(
@@ -5175,6 +6086,13 @@ bool MainWindow::confirmUninstallDialog(const DesktopAppInfo &app,
     btnRow->setSpacing(8);
     btnRow->addStretch(1);
 
+    auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
+    cancelBtn->setIconSize(QSize(16, 16));
+    cancelBtn->setMinimumHeight(30);
+    cancelBtn->setDefault(true);
+    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
+    btnRow->addWidget(cancelBtn);
+
     auto *confirmBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")),
                                        tr("Uninstall %1").arg(app.name),
                                        &dialog);
@@ -5183,13 +6101,6 @@ bool MainWindow::confirmUninstallDialog(const DesktopAppInfo &app,
     confirmBtn->setEnabled(!plan.xbpsBlockedByDeps);
     connect(confirmBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
     btnRow->addWidget(confirmBtn);
-
-    auto *cancelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-cancel")), tr("Cancel"), &dialog);
-    cancelBtn->setIconSize(QSize(16, 16));
-    cancelBtn->setMinimumHeight(30);
-    cancelBtn->setDefault(true);
-    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
-    btnRow->addWidget(cancelBtn);
 
     pinConfirmDialogButtons(dialog, btnRow);
     fitDialogToContent(dialog, dialogWidth);
@@ -5269,6 +6180,13 @@ void MainWindow::onUninstallClicked()
 
     m_processMonitor.refresh();
     const auto runStatus = m_processMonitor.statusForApp(appCopy);
+    if (runStatus.running) {
+        rebuildAppList(appCopy.desktopId);
+        showMessage(KMessageWidget::Warning,
+                    tr("%1 is currently running. Close it first before uninstalling it.").arg(appCopy.name),
+                    true);
+        return;
+    }
 
     bool removeUserTraces = true;
     if (m_skipConfirmDialogs) {
@@ -5408,17 +6326,20 @@ void MainWindow::appendLog(const QString &line)
             category = QStringLiteral("APPIMAGE");
         } else if (low.contains(QStringLiteral("xbps")) || low.contains(QStringLiteral("repositor"))) {
             category = QStringLiteral("XBPS");
-        } else if (low.contains(QStringLiteral("orphan"))) {
+        } else if (low.contains(QStringLiteral("orphan")) || low.contains(QStringLiteral("huérfan"))) {
             category = QStringLiteral("ORPHANS");
         } else if (low.contains(QStringLiteral("plasma")) || low.contains(QStringLiteral("kbuildsycoca"))
                    || low.contains(QStringLiteral("kde"))) {
             category = QStringLiteral("KDE");
         } else if (low.contains(QStringLiteral("update")) || low.contains(QStringLiteral("release"))
-                   || low.contains(QStringLiteral("github"))) {
+                   || low.contains(QStringLiteral("github")) || low.contains(QStringLiteral("actualiz"))
+                   || low.contains(QStringLiteral("versión"))) {
             category = QStringLiteral("UPDATE");
         } else if (low.contains(QStringLiteral("uninstall")) || low.contains(QStringLiteral("reset"))
                    || low.contains(QStringLiteral("backup")) || low.contains(QStringLiteral("trash"))
-                   || low.contains(QStringLiteral("close")) || low.contains(QStringLiteral("app"))) {
+                   || low.contains(QStringLiteral("close")) || low.contains(QStringLiteral("app"))
+                   || low.contains(QStringLiteral("desinstal")) || low.contains(QStringLiteral("restablec"))
+                   || low.contains(QStringLiteral("copia de seguridad")) || low.contains(QStringLiteral("papelera"))) {
             category = QStringLiteral("APPS");
         } else {
             category = QStringLiteral("SYSTEM");
@@ -5427,16 +6348,25 @@ void MainWindow::appendLog(const QString &line)
 
     LogLevel level = indentedDetail ? LogLevel::Detail : LogLevel::Info;
     if (low.startsWith(QStringLiteral("error:")) || low.startsWith(QStringLiteral("blocked:"))
-        || low.contains(QStringLiteral("critical")) || low.contains(QStringLiteral("failed"))
-        || low.contains(QStringLiteral("threat"))) {
+        || low.startsWith(QStringLiteral("bloqueado:"))
+        || low.contains(QStringLiteral("critical")) || low.contains(QStringLiteral("crític"))
+        || low.contains(QStringLiteral("failed")) || low.contains(QStringLiteral("falló"))
+        || low.contains(QStringLiteral("threat")) || low.contains(QStringLiteral("amenaza"))) {
         level = LogLevel::Error;
     } else if (low.startsWith(QStringLiteral("warning")) || low.contains(QStringLiteral("warning"))
-               || low.contains(QStringLiteral("skipped")) || low.contains(QStringLiteral("cancelled"))) {
+               || low.startsWith(QStringLiteral("advertencia")) || low.contains(QStringLiteral("advertencia"))
+               || low.contains(QStringLiteral("skipped")) || low.contains(QStringLiteral("omitid"))
+               || low.contains(QStringLiteral("cancelled")) || low.contains(QStringLiteral("cancelad"))) {
         level = LogLevel::Warning;
-    } else if (low.startsWith(QStringLiteral("summary:")) || low.startsWith(QStringLiteral("ok:"))
-               || low.contains(QStringLiteral("synchronized")) || low.contains(QStringLiteral("passed"))
+    } else if (low.startsWith(QStringLiteral("summary:")) || low.startsWith(QStringLiteral("resumen:"))
+               || low.startsWith(QStringLiteral("ok:"))
+               || low.contains(QStringLiteral("synchronized")) || low.contains(QStringLiteral("sincronizad"))
+               || low.contains(QStringLiteral("passed")) || low.contains(QStringLiteral("superad"))
                || low.contains(QStringLiteral("installed successfully"))
-               || low.contains(QStringLiteral("backup created"))) {
+               || low.contains(QStringLiteral("instalado correctamente"))
+               || low.contains(QStringLiteral("instalados correctamente"))
+               || low.contains(QStringLiteral("backup created"))
+               || low.contains(QStringLiteral("copia de seguridad creada"))) {
         level = LogLevel::Success;
     }
 
@@ -5795,25 +6725,29 @@ void MainWindow::onClearLog()
 
 void MainWindow::populateOrphansTab()
 {
-    m_tabs->setTabText(kTabOrphans,
-                       m_orphans.isEmpty()
-                           ? tr("Orphan Leftovers")
-                           : tr("Orphan Leftovers (%1)").arg(m_orphans.size()));
-
+    const QString keepOrphanPath = selectedOrphanPath();
     m_updatingOrphans = true;
     const int prevSortCol = m_orphansTree->header()->sortIndicatorSection();
     const Qt::SortOrder prevSortOrd = m_orphansTree->header()->sortIndicatorOrder();
+    m_orphansTree->setUpdatesEnabled(false);
     m_orphansTree->setSortingEnabled(false);
     m_orphansTree->clear();
 
+    const QIcon folderRowIcon = QIcon::fromTheme(QStringLiteral("folder"));
+    const QIcon fileRowIcon = QIcon::fromTheme(QStringLiteral("text-x-generic"));
+
+    QTreeWidgetItem *restoreOrphanItem = nullptr;
     for (int i = 0; i < m_orphans.size(); ++i) {
         const OrphanItem &o = m_orphans.at(i);
         auto *ti = new SizeTreeWidgetItem(m_orphansTree);
         ti->setFlags(ti->flags() | Qt::ItemIsUserCheckable);
         ti->setCheckState(0, Qt::Unchecked);
         ti->setText(0, displayHomePath(o.path));
-        ti->setIcon(0, QIcon::fromTheme(o.isDirectory ? QStringLiteral("folder") : QStringLiteral("text-x-generic")));
+        ti->setIcon(0, o.isDirectory ? folderRowIcon : fileRowIcon);
         ti->setData(0, kPathIndexRole, i);
+        if (!keepOrphanPath.isEmpty() && o.path == keepOrphanPath) {
+            restoreOrphanItem = ti;
+        }
 
         QString tip = o.path;
         if (!o.reason.isEmpty()) {
@@ -5871,6 +6805,11 @@ void MainWindow::populateOrphansTab()
     } else {
         m_orphansTree->header()->setSortIndicator(-1, Qt::AscendingOrder);
     }
+    if (restoreOrphanItem) {
+        const QSignalBlocker orphanBlocker(m_orphansTree);
+        m_orphansTree->setCurrentItem(restoreOrphanItem);
+    }
+    m_orphansTree->setUpdatesEnabled(true);
     m_updatingOrphans = false;
 
     const bool hasOrphans = !m_orphans.isEmpty();
@@ -5973,6 +6912,9 @@ void MainWindow::updateOrphanSelectionSummary()
     }
 
     m_selectSafeOrphansButton->setEnabled(realOrphanCount > 0);
+    if (m_orphanSortSizeButton) {
+        m_orphanSortSizeButton->setEnabled(!m_orphans.isEmpty());
+    }
 
     const QVector<AppDataPath> selected = checkedOrphanPaths();
     qint64 selBytes = 0;
@@ -5984,21 +6926,8 @@ void MainWindow::updateOrphanSelectionSummary()
     m_cleanOrphansButton->setIcon(QIcon::fromTheme(
         permanent ? QStringLiteral("edit-delete") : QStringLiteral("user-trash")));
 
-    auto setPillStyle = [](QLabel *pill, const QColor &col) {
-        pill->setStyleSheet(
-            QStringLiteral("background-color: rgba(%1, %2, %3, 38);"
-                           " color: %4;"
-                           " border: 1px solid rgba(%1, %2, %3, 145);"
-                           " padding: 2px 8px;"
-                           " border-radius: 5px;")
-                .arg(col.red())
-                .arg(col.green())
-                .arg(col.blue())
-                .arg(col.name()));
-    };
-
     if (selected.isEmpty()) {
-        setPillStyle(m_orphanSelectedLabel, m_mutedColor);
+        styleSummaryPill(m_orphanSelectedLabel, m_mutedColor);
         m_orphanSelectedLabel->setText(tr("0 selected"));
         m_cleanOrphansButton->setText(permanent ? tr("Delete Permanently") : tr("Move to Trash"));
         m_cleanOrphansButton->setEnabled(false);
@@ -6006,7 +6935,7 @@ void MainWindow::updateOrphanSelectionSummary()
     }
 
     const QString sizeStr = formatSize(selBytes);
-    setPillStyle(m_orphanSelectedLabel, m_normalColor);
+    styleSummaryPill(m_orphanSelectedLabel, m_normalColor);
     m_orphanSelectedLabel->setText(tr("%1 selected · %2").arg(selected.size()).arg(sizeStr));
     m_cleanOrphansButton->setText(
         permanent ? tr("Delete Permanently (%1)").arg(sizeStr)
@@ -6029,10 +6958,18 @@ QString MainWindow::selectedOrphanPath() const
 
 void MainWindow::updateOrphanActionButtons()
 {
-    const QString path = selectedOrphanPath();
-    const bool hasSelection = !path.isEmpty();
-    const bool isDir = hasSelection && QFileInfo(path).isDir();
-    const bool textFile = hasSelection && !isDir && isTextFile(path);
+    const QTreeWidgetItem *ti = m_orphansTree->currentItem();
+    const OrphanItem *selectedOrphan = nullptr;
+    if (ti) {
+        const int idx = ti->data(0, kPathIndexRole).toInt();
+        if (idx >= 0 && idx < m_orphans.size()) {
+            selectedOrphan = &m_orphans.at(idx);
+        }
+    }
+
+    const bool hasSelection = (selectedOrphan != nullptr && !selectedOrphan->path.isEmpty());
+    const bool isDir = hasSelection && (selectedOrphan->isDirectory || (!selectedOrphan->isBrokenSymlink && QFileInfo(selectedOrphan->path).isDir()));
+    const bool textFile = hasSelection && !isDir && !selectedOrphan->isBrokenSymlink && isTextFile(selectedOrphan->path);
 
     m_orphanOpenButton->setEnabled(hasSelection);
     m_orphanCopyButton->setEnabled(hasSelection);
@@ -6047,106 +6984,93 @@ void MainWindow::updateOrphanActionButtons()
         m_orphanOpenButton->setToolTip(tr("Reveal this leftover file in Dolphin"));
     }
 
-    const QTreeWidgetItem *ti = m_orphansTree->currentItem();
-    if (ti) {
-        const int idx = ti->data(0, kPathIndexRole).toInt();
-        if (idx >= 0 && idx < m_orphans.size()) {
-            const OrphanItem &o = m_orphans.at(idx);
-            const bool dark = palette().color(QPalette::Window).lightness() < 128;
-            const QColor violetCol(dark ? QStringLiteral("#c58af9") : QStringLiteral("#6f42c1"));
-            const QColor tealCol(dark ? QStringLiteral("#4fd1c5") : QStringLiteral("#0d7c74"));
+    if (selectedOrphan) {
+        const OrphanItem &o = *selectedOrphan;
+        const bool dark = palette().color(QPalette::Window).lightness() < 128;
+        const QColor violetCol(dark ? QStringLiteral("#c58af9") : QStringLiteral("#6f42c1"));
+        const QColor tealCol(dark ? QStringLiteral("#4fd1c5") : QStringLiteral("#0d7c74"));
 
-            auto setPill = [](QLabel *pill, const QColor &col, const QString &text, const QString &tip = QString()) {
-                if (text.isEmpty()) {
-                    pill->hide();
-                    return;
-                }
-                pill->setStyleSheet(
-                    QStringLiteral("background-color: rgba(%1, %2, %3, 38);"
-                                   " color: %4;"
-                                   " border: 1px solid rgba(%1, %2, %3, 145);"
-                                   " padding: 2px 8px;"
-                                   " border-radius: 5px;")
-                        .arg(col.red())
-                        .arg(col.green())
-                        .arg(col.blue())
-                        .arg(col.name()));
-                pill->setText(text);
-                pill->setToolTip(tip);
-                pill->show();
-            };
-
-            if (m_orphanDetailsPathLabel) {
-                m_orphanDetailsPathLabel->setText(displayHomePath(o.path));
-                m_orphanDetailsPathLabel->setToolTip(o.path);
+        auto setPill = [](QLabel *pill, const QColor &col, const QString &text) {
+            if (text.isEmpty()) {
+                pill->hide();
+                return;
             }
-            QString desc = o.reason;
-            if (!o.note.isEmpty()) {
-                desc += QStringLiteral(" · ") + o.note;
-            }
-            m_orphanNoteLabel->setText(desc);
+            styleSummaryPill(pill, col);
+            pill->setText(text);
+            pill->setToolTip(QString());
+            pill->show();
+        };
 
-            QString typeText;
-            QColor typeCol = m_brandAccent;
-            if (o.isBrokenLauncher) {
-                typeText = tr("Broken Launcher");
-                typeCol = dark ? QColor(QStringLiteral("#ff7b86")) : m_critColor;
-            } else if (o.isBrokenSymlink) {
-                typeText = tr("Broken Symlink");
-                typeCol = dark ? QColor(QStringLiteral("#ff7b86")) : m_critColor;
-            } else if (o.isBrowserIntegrationStub) {
-                typeText = tr("Browser Stub");
-                typeCol = m_mutedColor;
-            } else if (o.isFlatpak) {
-                typeText = o.category == EntryCategory::FlatpakOverride ? tr("Flatpak Override") : tr("Flatpak");
-                typeCol = o.category == EntryCategory::FlatpakOverride
-                    ? (dark ? QColor(QStringLiteral("#ff7b86")) : m_critColor)
-                    : m_brandAccent;
-            } else {
-                typeText = categoryLabel(o.category);
-                switch (o.category) {
-                case EntryCategory::Config: typeCol = m_infoColor; break;
-                case EntryCategory::Cache: typeCol = m_posColor; break;
-                case EntryCategory::State: typeCol = violetCol; break;
-                case EntryCategory::Data: typeCol = m_brandAccent; break;
-                case EntryCategory::FlatpakOverride: typeCol = dark ? QColor(QStringLiteral("#ff7b86")) : m_critColor; break;
-                }
-            }
-            setPill(m_orphanPillType, typeCol, tr("Type: %1").arg(typeText));
-
-            setPill(m_orphanPillApp,
-                    violetCol,
-                    o.appHint.isEmpty() ? QString() : tr("App: %1").arg(o.appHint));
-
-            const QString kindStr = o.isBrokenLauncher
-                ? tr("Desktop Entry")
-                : (o.isBrokenSymlink
-                       ? tr("Symlink")
-                       : (o.isDirectory
-                              ? ((o.sizeComputed && o.itemCount > 0) ? tr("Folder (%1)").arg(o.itemCount) : tr("Folder"))
-                              : tr("File")));
-            setPill(m_orphanPillKind, m_infoColor, kindStr, o.path);
-
-            setPill(m_orphanPillSize,
-                    m_posColor,
-                    tr("Size: %1").arg(o.sizeComputed ? formatSize(o.sizeBytes) : tr("…")));
-
-            if (!o.contentSummary.isEmpty()) {
-                QString summary = o.contentSummary;
-                if (summary.size() > 54) {
-                    summary = summary.left(53).trimmed() + QStringLiteral("…");
-                }
-                setPill(m_orphanPillContents, tealCol, tr("Inside: %1").arg(summary), o.contentSummary);
-            } else {
-                m_orphanPillContents->hide();
-            }
-
-            if (m_orphanDetailsBody) {
-                m_orphanDetailsBody->setVisible(m_orphanDetailsExpanded);
-            }
-            m_orphanDetailsCard->show();
-            return;
+        if (m_orphanDetailsPathLabel) {
+            m_orphanDetailsPathLabel->setText(displayHomePath(o.path));
+            m_orphanDetailsPathLabel->setToolTip(o.path);
         }
+        QString desc = o.reason;
+        if (!o.note.isEmpty()) {
+            desc += QStringLiteral(" · ") + o.note;
+        }
+        m_orphanNoteLabel->setText(desc);
+
+        QString typeText;
+        QColor typeCol = m_brandAccent;
+        if (o.isBrokenLauncher) {
+            typeText = tr("Broken Launcher");
+            typeCol = dark ? QColor(QStringLiteral("#ff7b86")) : m_critColor;
+        } else if (o.isBrokenSymlink) {
+            typeText = tr("Broken Symlink");
+            typeCol = dark ? QColor(QStringLiteral("#ff7b86")) : m_critColor;
+        } else if (o.isBrowserIntegrationStub) {
+            typeText = tr("Browser Stub");
+            typeCol = m_mutedColor;
+        } else if (o.isFlatpak) {
+            typeText = o.category == EntryCategory::FlatpakOverride ? tr("Flatpak Override") : tr("Flatpak");
+            typeCol = o.category == EntryCategory::FlatpakOverride
+                ? (dark ? QColor(QStringLiteral("#ff7b86")) : m_critColor)
+                : m_brandAccent;
+        } else {
+            typeText = categoryLabel(o.category);
+            switch (o.category) {
+            case EntryCategory::Config: typeCol = m_infoColor; break;
+            case EntryCategory::Cache: typeCol = m_posColor; break;
+            case EntryCategory::State: typeCol = violetCol; break;
+            case EntryCategory::Data: typeCol = m_brandAccent; break;
+            case EntryCategory::FlatpakOverride: typeCol = dark ? QColor(QStringLiteral("#ff7b86")) : m_critColor; break;
+            }
+        }
+        setPill(m_orphanPillType, typeCol, tr("Type: %1").arg(typeText));
+
+        setPill(m_orphanPillApp,
+                violetCol,
+                o.appHint.isEmpty() ? QString() : tr("App: %1").arg(o.appHint));
+
+        const QString kindStr = o.isBrokenLauncher
+            ? tr("Desktop Entry")
+            : (o.isBrokenSymlink
+                   ? tr("Symlink")
+                   : (o.isDirectory
+                          ? ((o.sizeComputed && o.itemCount > 0) ? tr("Folder (%1)").arg(o.itemCount) : tr("Folder"))
+                          : tr("File")));
+        setPill(m_orphanPillKind, m_infoColor, kindStr);
+
+        setPill(m_orphanPillSize,
+                m_posColor,
+                tr("Size: %1").arg(o.sizeComputed ? formatSize(o.sizeBytes) : tr("…")));
+
+        if (!o.contentSummary.isEmpty()) {
+            QString summary = o.contentSummary;
+            if (summary.size() > 54) {
+                summary = summary.left(53).trimmed() + QStringLiteral("…");
+            }
+            setPill(m_orphanPillContents, tealCol, tr("Inside: %1").arg(summary));
+        } else {
+            m_orphanPillContents->hide();
+        }
+
+        if (m_orphanDetailsBody) {
+            m_orphanDetailsBody->setVisible(m_orphanDetailsExpanded);
+        }
+        m_orphanDetailsCard->show();
+        return;
     }
     if (m_orphanDetailsBody) {
         m_orphanDetailsBody->hide();
